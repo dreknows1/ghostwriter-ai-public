@@ -19,7 +19,7 @@
  * Keeping the two trees separate and composing them here leaves the iOS build
  * byte-for-byte unchanged.
  */
-import { cp, mkdir, rename, rm, readdir, stat } from 'node:fs/promises';
+import { cp, mkdir, rename, rm, readdir, stat, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +46,14 @@ await cp(dist, site, { recursive: true });
 // 2. Move its entry point under /app/ so the root is free for the landing page.
 await mkdir(path.join(site, 'app'), { recursive: true });
 await rename(path.join(site, 'index.html'), path.join(site, 'app', 'index.html'));
+
+// This metadata applies only to the browser-based songwriting workspace.
+// Capacitor continues to consume the unchanged dist/ build.
+const appIndex = path.join(site, 'app', 'index.html');
+const appHtml = await readFile(appIndex, 'utf8');
+await writeFile(appIndex, appHtml
+  .replace('<title>Song Ghost</title>', '<title>SongGhost Songwriting Workspace</title><meta name="description" content="Open the SongGhost songwriting workspace and develop your lyrics."><meta name="robots" content="noindex, follow">')
+  .replace('<div id="root"></div>', '<div id="root"><main><h1>SongGhost songwriting workspace</h1><p>Loading your songwriting tools…</p></main></div>'));
 
 // 3. Lay the marketing page over the top. landing/ owns index.html and its own
 //    asset folders (media/, fonts/); it must never contain an `assets/` dir,
