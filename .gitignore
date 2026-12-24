@@ -121,3 +121,6 @@ dist
 
 # Composed deploy output (dist + landing)
 site
+
+# Blind songwriting-model comparison (npm run compare:models)
+model-comparison/

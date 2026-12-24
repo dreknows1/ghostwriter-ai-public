@@ -20325,14 +20325,14 @@ function buildAliases(pack) {
 }
 function landRoom(pack, story, explicitPick) {
   const aliases = buildAliases(pack);
-  const pick = (explicitPick ?? "").trim();
-  if (pick) {
-    const pickKey = squash(pick);
+  const pick2 = (explicitPick ?? "").trim();
+  if (pick2) {
+    const pickKey = squash(pick2);
     const exact = aliases.find((a) => a.key === pickKey);
     if (exact) {
       return { roomId: exact.roomId, rule: "picked", firedCues: [], notYetDeep: false };
     }
-    const pickScan = scanNorm(pick);
+    const pickScan = scanNorm(pick2);
     const inside = aliases.filter((a) => containsPhrase(pickScan, a.scan));
     if (inside.length > 0) {
       const roomsNamed = new Set(inside.map((a) => a.roomId));
@@ -20394,31 +20394,396 @@ function landRoom(pack, story, explicitPick) {
 function describeLanding(landing, pack) {
   const room = pack.rooms.find((r) => r.id === landing.roomId);
   const roomName = room ? room.name : landing.roomId;
-  let sentence;
+  let sentence2;
   if (landing.rule === "picked") {
-    sentence = landing.notYetDeep ? `Your pick landed in ${roomName}.` : `You chose ${roomName}.`;
+    sentence2 = landing.notYetDeep ? `Your pick landed in ${roomName}.` : `You chose ${roomName}.`;
   } else if (landing.rule === "inferred") {
-    sentence = `Your story sounded like ${roomName} (because you mentioned: ${landing.firedCues.join(", ")}).`;
+    sentence2 = `Your story sounded like ${roomName} (because you mentioned: ${landing.firedCues.join(", ")}).`;
   } else {
-    sentence = `We used ${pack.name}'s home base: ${roomName}.`;
+    sentence2 = `We used ${pack.name}'s home base: ${roomName}.`;
   }
   if (landing.notYetDeep) {
-    sentence += " We don't have a deep page for that exact pick yet, so we used the closest room we know well.";
+    sentence2 += " We don't have a deep page for that exact pick yet, so we used the closest room we know well.";
   }
-  return sentence;
+  return sentence2;
+}
+
+// server/engine/cliche.ts
+function fold(text) {
+  return String(text || "").toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'").replace(/œ/g, "oe").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+function foldedWords(text) {
+  return (fold(text).match(/[a-z']+/g) || []).map((w) => w.replace(/'/g, "")).filter(Boolean);
+}
+var STOCK_IDEAS = [
+  {
+    id: "time-slipping",
+    label: "time slipping away or standing still",
+    patterns: [
+      /\btime\b.{0,24}\b(slip(s|ped|ping)?|sand|hourglass|flies|flew|stands? still|stood still|stops?)\b/,
+      /\blike sand\b/,
+      /\btiempo\b.{0,30}\b(arena|vuela|se detiene|se detuvo|se escapa|dedos)\b/,
+      /\btemps\b.{0,30}(\bsable\b|s'envole|s'arrete|\bfile\b|\bdoigts\b)/,
+      /\btempo\b.{0,30}\b(areia|voa|parou|para de|escapa|escorre|dedos)\b/
+    ]
+  },
+  {
+    id: "storm-shelter",
+    label: "a lighthouse, anchor or shelter in a storm",
+    sacredOk: true,
+    patterns: [
+      /\b(lighthouse|anchor|shelter|harbou?r|beacon|rock)\b.{0,24}\b(storm|sea|dark|night|rain)\b/,
+      /\b(storm|sea|dark)\b.{0,24}\b(lighthouse|anchor|beacon|shelter)\b/,
+      /\b(weather|calm|through|after|in) (the|this|every|any|my|your) storm\b/,
+      /\b(faro|ancla|refugio)\b.{0,30}\b(tormenta|mar|noche|oscuridad)\b/,
+      /\b(phare|ancre|abri|refuge)\b.{0,30}\b(tempete|mer|nuit|orage)\b/,
+      /\b(farol|ancora|abrigo|porto seguro)\b.{0,30}\b(tempestade|mar|noite|escuridao)\b/
+    ]
+  },
+  {
+    id: "broken-heart",
+    label: "a broken, racing or burning heart",
+    patterns: [
+      /\b(broken|shattered|aching|bleeding|heavy|beating) hearts?\b/,
+      /\bhearts? (is |was |are |keeps? |starts? )?(breaking|broken|shattered|torn|racing|pounding|aching|bleeding|on fire|skips?|skipped|in pieces)\b/,
+      /\b(broke|break|stole|steal|mend|heal) (my|your|this) heart\b/,
+      /\bheart ?strings?\b/,
+      /\bcorazon (roto|partido|herido|en llamas|en pedazos)\b/,
+      /\b(rompiste|partiste|robaste) (mi|el) corazon\b/,
+      /\bcoeur (brise|en miettes|en mille|en morceaux|lourd|battant)\b/,
+      /\bcoracao (partido|quebrado|ferido|em pedacos|em chamas)\b/
+    ]
+  },
+  {
+    id: "tears-weather",
+    label: "tears falling like rain or a river",
+    patterns: [
+      /\b(tears?|teardrops?)\b.{0,20}\b(rain|river|ocean|sea|fall|falls|falling|fell|roll|rolling|flow|flowing)\b/,
+      /\b(cried|cry|crying) (me )?(a|an|you a) (river|ocean)\b/,
+      /\blagrimas?\b.{0,24}\b(lluvia|mar|rio|caen|cayendo|caer|chuva|caem|caindo)\b/,
+      /\blarmes?\b.{0,24}\b(pluie|riviere|ocean|coulent|tombent)\b/
+    ]
+  },
+  {
+    id: "angel-above",
+    label: "an angel, or someone watching from above",
+    sacredOk: true,
+    patterns: [
+      /\bangels?\b.{0,28}\b(watch\w*|sky|above|heaven|wings|guard\w*)\b/,
+      /\b(guardian angel|heaven sent|angel in disguise)\b/,
+      /\b(watching|looking|smiling) (down|over) (on |at |from )?(me|us|you|above|heaven)\b/,
+      /\bwatching (me |us )?from (above|heaven|the sky)\b/,
+      /\bangel\b.{0,28}\b(cielo|guarda|alas)\b/,
+      /\b(me|nos) (miras?|cuidas?|ves) desde el cielo\b/,
+      /\banges?\b.{0,28}\b(ciel|gardien|ailes)\b/,
+      /\banjos?\b.{0,28}\b(ceu|guarda|asas)\b/
+    ]
+  },
+  {
+    id: "learning-to-fly",
+    label: "learning to fly or spreading wings",
+    patterns: [
+      /\blearn(s|ed|ing|t)?( how)? to fly\b/,
+      /\b(spread|spreading|gave me|give me|found my|broken) (my |your |our |their )?wings\b/,
+      /\bwings to fly\b/,
+      /\b(aprend\w+ a volar|abrir (mis|las) alas|abrir as asas|aprend\w+ a voar)\b/,
+      /\b(appris a voler|apprendre a voler|deployer mes ailes)\b/
+    ]
+  },
+  {
+    id: "guiding-light",
+    label: "a guiding light or shining star",
+    sacredOk: true,
+    patterns: [
+      /\b(guiding|shining) (light|star)s?\b/,
+      /\b(north|brightest) star\b/,
+      /\blight (in|of|through) (the|my|your) (dark\w*|life|night|tunnel)\b/,
+      /\blight at the end\b/,
+      /\b(guid|lead|light)(e|es|ed|ing|s)? (me|us|you|my way) (back )?home\b/,
+      /\bluz (en|de) (la|mi) (oscuridad|vida|noche)\b/,
+      /\bluz (na|da|em) (minha )?(escuridao|vida|noite)\b/,
+      /\blumiere (dans|de) (la|ma|le) (nuit|vie|noir)\b/,
+      /\b(estrella que me guia|estrela que me guia|etoile qui me guide)\b/
+    ]
+  },
+  {
+    id: "darkest-night",
+    label: "the darkest night",
+    sacredOk: true,
+    patterns: [
+      /\b(darkest|longest|coldest) (nights?|hours?|days?)\b/,
+      /\b(noche mas oscura|noite mais escura|nuit la plus (noire|sombre))\b/
+    ]
+  },
+  {
+    id: "undying-memory",
+    label: "memories that never fade",
+    patterns: [
+      /\bmemor(y|ies)\b.{0,24}\b(fade|fades|last|lasts|linger|lingers|remain|alive|we made)\b/,
+      /\b(never|wont|won't) fade( away)?\b/,
+      /\brecuerdos?\b.{0,24}\b(no se borran|nunca mueren|viven)\b/,
+      /\bsouvenirs?\b.{0,24}\b(ne s'effacent|jamais|restent)\b/,
+      /\bmemorias?\b.{0,24}\b(nao se apagam|nunca morrem|ficam)\b/
+    ]
+  },
+  {
+    id: "hold-me",
+    label: "hold me close / never let go",
+    patterns: [
+      /\bhold(ing)? (me|you) (close|closer|tight|tighter|near)\b/,
+      /\bnever (let|letting) (you |me |it |us |this )?go\b/,
+      /\b(abrazame fuerte|no me sueltes|me abraca forte|serre-moi fort)\b/
+    ]
+  },
+  {
+    id: "side-by-side",
+    label: "by your side / hand in hand",
+    sacredOk: true,
+    patterns: [
+      /\b(hand in hand|side by side|through thick and thin|every step of the way)\b/,
+      /\b(always|forever|stay|be|stand|standing|right|here) (here |right |there )?by (my|your) side\b/
+    ]
+  },
+  {
+    id: "never-alone",
+    label: "you'll never be alone",
+    sacredOk: true,
+    patterns: [
+      /\bnever (be |walk |feel |stand )?alone\b/,
+      /\bnunca (estaras|estare) sol[oa]\b/,
+      /\bjamais seule?\b/
+    ]
+  },
+  {
+    id: "whispering-wind",
+    label: "whispers in the wind, echoes in the hall",
+    patterns: [
+      /\bwhispers?\b.{0,18}\b(wind|night|breeze|dark|walls?|trees)\b/,
+      /\b(wind|breeze|night) whispers?\b/,
+      /\becho(es|ed|ing)?\b.{0,22}\b(halls?|rooms?|night|empty|mind|heart|walls?)\b/,
+      /\b(laughter|voice)\b.{0,16}\b(halls?|in the wind)\b/,
+      /\b(susurr\w+ (del|al|en el) viento|sussurr\w+ (do|ao|no) vento|murmures? du vent)\b/
+    ]
+  },
+  {
+    id: "dancing-weather",
+    label: "dancing in the rain or under the stars",
+    patterns: [
+      /\bdanc(e|es|ed|ing|in') (in|under|through|beneath) (the )?(rain|moonlight|moon|stars|sunshine|starlight|dark)\b/,
+      /\b(under|beneath) (the|a) (stars|moon|moonlight|starry|starlit)\b/,
+      /\b(bajo|a la luz de) (la|las) (luna|estrellas)\b/,
+      /\bbailando (en|bajo) la lluvia\b/,
+      /\b(sous les etoiles|sous la lune|clair de lune|danser sous la pluie)\b/,
+      /\b(sob as estrelas|a luz do luar|dancando na chuva)\b/
+    ]
+  },
+  {
+    id: "ashes",
+    label: "rising from the ashes",
+    patterns: [/\b(rise|rises|rising|rose) (up )?(from|above|out of) (the |these )?(ashes|flames)\b/, /\bphoenix\b/, /\b(renacer|resurgir) de las cenizas\b/]
+  },
+  {
+    id: "forever-vow",
+    label: "forever and always vows",
+    patterns: [
+      /\bforever (and|be|in my|mine|yours|young|true)\b/,
+      /\b(always|forever) (be )?(there|here|mine|yours) (for|with)\b/,
+      /\b(always|forever) in my heart\b/,
+      /\buntil the end of time\b/,
+      /\b(por|para) siempre (en mi|juntos|tuy[oa]|mi[oa])\b/,
+      /\bamor eterno\b/,
+      /\bpour toujours (dans|a toi|ensemble)\b/,
+      /\bpara sempre (no meu|juntos|teu|seu|minh)\w*/
+    ]
+  },
+  {
+    id: "my-everything",
+    label: "you're my everything / nothing without you",
+    patterns: [
+      /\b(you're|youre|you are|you were) my (everything|world|whole world|reason|one and only)\b/,
+      /\b(nothing|lost|incomplete|empty) without you\b/,
+      /\bcant (live|breathe) without you\b|\bcan't (live|breathe) without you\b/,
+      /\beres mi (todo|vida entera|razon)\b/,
+      /\bsin ti (no puedo|me muero|no soy nada)\b/,
+      /\bsans toi je (ne|n'|suis (rien|perdu))/,
+      /\bsem voce (eu )?nao (vivo|sou)\b/
+    ]
+  },
+  {
+    id: "soul-deep",
+    label: "deep in my soul",
+    sacredOk: true,
+    patterns: [
+      /\b(deep|down|touch\w*|written|burn\w*) (in|into|inside )?(my|your) soul\b/,
+      /\b(soulmates?|two souls|kindred souls)\b/,
+      /\b(dos almas|alma gemela|deux ames|ames soeurs?|duas almas)\b/
+    ]
+  },
+  {
+    id: "ease-the-pain",
+    label: "easing the pain, healing the scars",
+    patterns: [
+      /\b(eas(e|es|ing)|tak(e|es|ing)|wash(es|ing)?|heal(s|ed|ing)?|numb(s|ing)?) (away )?(all )?(the|my|this|your) (pain|scars?|wounds?|hurt)\b/,
+      /\bsana\w* (mis|las) heridas\b/
+    ]
+  },
+  {
+    id: "chasing-dreams",
+    label: "chasing dreams, reaching for the stars",
+    patterns: [
+      /\b(chas(e|es|ed|ing)|follow(ing)?) (my |our |the |your |those |these )?(dreams?|stars?|sun|horizon)\b/,
+      /\breach(es|ed|ing)? for the (stars|sky)\b/,
+      /\bdreams? (come|came|coming) true\b/,
+      /\b(persigu\w+|alcanzar) (mis|los|las) (suenos|estrellas)\b/
+    ]
+  },
+  {
+    id: "world-stops",
+    label: "the world stops or fades away",
+    patterns: [
+      /\bworld (stops?|stopped|fades?( away)?|disappears?|melts? away|stands still|slips away)\b/,
+      /\b(el mundo se detiene|le monde s'arrete|o mundo para)\b/
+    ]
+  },
+  {
+    id: "fire-inside",
+    label: "a fire burning inside",
+    patterns: [
+      /\bfire (inside|within|in (my|your|her|his) (heart|soul|eyes|bones))\b/,
+      /\b(flame|fire)s? (still |keeps? )?burn(s|ing)?\b/,
+      /\bburning (desire|inside|up inside)\b/
+    ]
+  },
+  {
+    id: "lost-in-eyes",
+    label: "lost in your eyes",
+    patterns: [
+      /\b(drown|lost|swim|fall)(s|ed|ing|ning|ming)? (deep )?(in|into) (your|those|her|his) eyes\b/,
+      /\b(perdid[oa]|perderme|me pierdo) en tus ojos\b/,
+      /\bperdue? dans tes yeux\b/
+    ]
+  },
+  {
+    id: "brighter-days",
+    label: "the sun will rise, brighter days ahead",
+    sacredOk: true,
+    patterns: [
+      /\bsun (will|always|gonna|is gonna|'ll) (rise|shine|come)\b/,
+      /\b(brighter|better) (days?|tomorrow)\b/,
+      /\b(silver lining|brand new dawn|new dawn)\b/
+    ]
+  },
+  {
+    id: "distance-vow",
+    label: "no matter how far, across the miles",
+    patterns: [/\bno matter (how far|where (you|i) go|the distance|what (comes|they say))\b/, /\bmiles apart\b/]
+  }
+];
+function storyOwns(match, pattern, foldedStory, storyStems) {
+  if (!foldedStory) return false;
+  if (pattern.test(foldedStory)) return true;
+  const content = (match.match(/[a-z]+/g) || []).filter((w) => w.length > 3);
+  return content.length > 0 && content.every((w) => storyStems.has(w.slice(0, 5)));
+}
+function stockIdeasIn(line, story = "", opts = {}) {
+  const text = fold(line);
+  const foldedStory = fold(story);
+  const storyStems = new Set((foldedStory.match(/[a-z]+/g) || []).map((w) => w.slice(0, 5)));
+  const hits = [];
+  for (const idea of STOCK_IDEAS) {
+    if (opts.sacred && idea.sacredOk) continue;
+    for (const pattern of idea.patterns) {
+      const m = text.match(pattern);
+      if (!m) continue;
+      if (storyOwns(m[0], pattern, foldedStory, storyStems)) continue;
+      hits.push({ line: line.trim(), id: idea.id, label: idea.label });
+      break;
+    }
+  }
+  return hits;
+}
+function findStockLines(lines, story = "", opts = {}) {
+  return lines.flatMap((line) => stockIdeasIn(line, story, opts));
+}
+function distinctIdeas(hits) {
+  return [...new Set(hits.map((h) => h.id))];
+}
+var ORDINARY_USES = {
+  "my best": /^ (friend|friends|man|mate|shirt|dress|suit|shoes|jacket|coat)\b/
+};
+function bannedPhrasesIn(text, bannedPhrases, story = "") {
+  const body = fold(text);
+  const own = fold(story);
+  return bannedPhrases.filter((phrase) => {
+    const needle = fold(phrase).trim();
+    if (!needle || own.includes(needle)) return false;
+    const re = new RegExp(`(^|[^a-z])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g");
+    let m;
+    while (m = re.exec(body)) {
+      const after = body.slice(m.index + m[0].length);
+      if (!ORDINARY_USES[needle]?.test(after)) return true;
+    }
+    return false;
+  });
+}
+var STOCK_IMAGE_WORDS = new Set(
+  "lighthouse beacon anchor compass angel angels wing wings feather feathers heartstrings strings hearts souls ember embers ashes phoenix breeze wind winds whispers whispered whispering promise promises promised shooting guiding tear tears teardrop teardrops smile smiles eyes kiss kisses embrace arms touch summer winter autumn spring sunset sunrise moonlight starlight daylight rainbow rainbows rose roses petals butterfly butterflies paradise heaven storms raindrops river mountain mountains fingertips laughter tomorrow yesterday night nights".split(" ")
+);
+function isStockImageWord(word) {
+  return STOCK_IMAGE_WORDS.has(fold(word));
+}
+var GENERIC_HOOK_WORDS = new Set(
+  "love heart hearts forever always dream dreams dreaming soul souls baby tonight night eyes fire light shine shining stars star sky angel heaven memories memory feeling feelings magic world amor corazon siempre alma noche vida sueno suenos coeur toujours amour nuit coracao sempre noite sonho".split(" ")
+);
+var MARKERS = {
+  english: new Set("the and was with my her his she they that when we were our from have had this for you".split(" ")),
+  spanish: new Set("el los las una con mi su que cuando era fue nos para por ella pero como muy del en".split(" ")),
+  french: new Set("le les des une avec mon ma sa son que quand etait nous pour elle mais dans je tu est et du".split(" ")),
+  portuguese: new Set("o os as uma com meu minha seu sua que quando era foi nos para ela mas como do da em nao".split(" "))
+};
+function guessLanguage(text) {
+  const words = foldedWords(text);
+  if (words.length < 4) return null;
+  let best = null;
+  let bestScore = 0;
+  let second = 0;
+  for (const [lang, set] of Object.entries(MARKERS)) {
+    const score = words.filter((w) => set.has(w)).length;
+    if (score > bestScore) {
+      second = bestScore;
+      bestScore = score;
+      best = lang;
+    } else if (score > second) second = score;
+  }
+  return bestScore >= 2 && bestScore > second ? best : null;
+}
+function storyMatchesLyricLanguage(story, language) {
+  const target = fold(String(language || "English")).trim();
+  if (!(target in MARKERS)) return false;
+  const from = guessLanguage(story);
+  return from === null || from === target;
+}
+var NOT_NAMES = new Set(
+  "i im ive id ill my our we he she they it the a an and but so when then this that these those there here his her their you your monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december every last one after before because now today god lord mom dad mama papa names place moment what where who".split(" ")
+);
+function storyNames(story) {
+  const names = /* @__PURE__ */ new Map();
+  const re = /(^|[.!?:"“”\n]\s*|\s|[-–—(,'"“])(\p{Lu}[\p{L}\p{M}]+)/gu;
+  let m;
+  const text = String(story || "");
+  while (m = re.exec(text)) {
+    re.lastIndex = m.index + m[0].length;
+    const opener = m.index === 0 || /[.!?:\n]\s*$/.test(text.slice(0, m.index + m[1].length));
+    if (opener) continue;
+    const key = fold(m[2]);
+    if (key.length < 3 || NOT_NAMES.has(key)) continue;
+    names.set(key, m[2]);
+  }
+  return [...names.values()];
 }
 
 // server/engine/checks.ts
-function tokenize(text) {
-  const matches = text.toLowerCase().match(/[a-z']+/g);
-  if (!matches) return [];
-  const words = [];
-  for (const raw of matches) {
-    const word = raw.replace(/'/g, "");
-    if (word.length > 0) words.push(word);
-  }
-  return words;
-}
+var tokenize = foldedWords;
 function distinctTokens(text) {
   return new Set(tokenize(text));
 }
@@ -20450,6 +20815,7 @@ function syllablesInWord(raw) {
   return Math.max(1, groups ? groups.length : 0);
 }
 var TAG_LINE = /^\s*\[([^\]]+)\]/;
+var SECTION_TAG = /\b(intro\w*|verse|verso|vers|couplet|estrofa|estrofe|strophe|pre|post|chorus|coro|refr\w+|estribillo|hook|bridge|puente|ponte|pont|break|breakdown|drop|interlude|interludio|instrumental|vamp|outro|coda|ending|final|montuno|mambo|preg\S+|jaleo|tag|section|part|parte)\b/;
 function parseDraft(draft) {
   const lines = draft.split(/\r?\n/);
   let title = null;
@@ -20485,7 +20851,9 @@ function parseDraft(draft) {
       if (line.length === 0) continue;
       const tag = line.match(TAG_LINE);
       if (tag) {
-        current = { tag: tag[1].trim().toLowerCase(), lines: [] };
+        const name = tag[1].trim().toLowerCase();
+        if (current && !SECTION_TAG.test(name.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) continue;
+        current = { tag: name, lines: [] };
         sections.push(current);
         continue;
       }
@@ -20809,20 +21177,36 @@ function runChecks(draft, opts) {
       detail: leaks.length > 0 ? `leaked: ${leaks.join(", ")}` : void 0
     });
   }
+  const comparable = storyMatchesLyricLanguage(opts.story, opts.language);
   {
     const storyTokens2 = distinctiveStoryTokens(opts.story);
     if (storyTokens2.length < 2) {
       checks.push({ id: "story-fidelity", severity: "fail", ok: true, detail: "story too short to verify" });
+    } else if (!comparable) {
+      checks.push({ id: "story-fidelity", severity: "fail", ok: true, detail: "story and lyrics are in different languages" });
     } else {
       const lyricStems = new Set(tokenize(body).map((w) => w.slice(0, 5)));
       const matched = storyTokens2.filter((t) => lyricStems.has(t.slice(0, 5)));
+      const needed = storyTokens2.length >= 24 ? 5 : storyTokens2.length >= 16 ? 4 : storyTokens2.length >= 10 ? 3 : 2;
       checks.push({
         id: "story-fidelity",
         severity: "fail",
-        ok: matched.length >= 2,
-        detail: matched.length >= 2 ? `story tokens in lyrics: ${matched.slice(0, 6).join(", ")}` : `only ${matched.length} of ${storyTokens2.length} distinctive story tokens reached the lyrics`
+        ok: matched.length >= needed,
+        detail: matched.length >= needed ? `story tokens in lyrics: ${matched.slice(0, 6).join(", ")}` : `only ${matched.length} of ${storyTokens2.length} distinctive story tokens reached the lyrics (needs ${needed})`
       });
     }
+  }
+  {
+    const names = storyNames(opts.story);
+    const sung = new Set(tokenize(body));
+    const heard = names.filter((n) => sung.has(fold(n)) || sung.has(`${fold(n)}s`));
+    checks.push({
+      id: "story-names",
+      severity: "warn",
+      retry: true,
+      ok: names.length === 0 || heard.length > 0,
+      detail: names.length ? `${heard.length} of ${names.length} names and places from the story are sung` : "no names in the story"
+    });
   }
   {
     const hookSeverity = opts.hookLocked === false ? "warn" : "fail";
@@ -20877,7 +21261,8 @@ function runChecks(draft, opts) {
     const offenders = [];
     for (const section of parsed.sections) {
       if (!section.tag.startsWith("chorus") || section.lines.length < 2) continue;
-      const counts = section.lines.map(estimateSyllables);
+      const counts = section.lines.map((l) => estimateSyllables(l.replace(/\([^)]*\)/g, " "))).filter((n) => n > 0);
+      if (counts.length < 2) continue;
       const spread = Math.max(...counts) - Math.min(...counts);
       if (spread > 3) offenders.push(`[${section.tag}] syllable spread ${spread} (max 3)`);
     }
@@ -20955,8 +21340,7 @@ function runChecks(draft, opts) {
   {
     const banned = opts.bannedPhrases || [];
     if (banned.length > 0) {
-      const lower = body.toLowerCase();
-      const hits = banned.filter((p) => lower.includes(p));
+      const hits = bannedPhrasesIn(body, banned, opts.story);
       checks.push({
         id: "banned-phrases",
         severity: "fail",
@@ -20966,11 +21350,36 @@ function runChecks(draft, opts) {
     }
   }
   {
+    const hits = findStockLines(parsed.lyricLines, opts.story, { sacred: opts.sacred });
+    const ideas = distinctIdeas(hits);
+    checks.push({
+      id: "stock-ideas",
+      severity: ideas.length >= 3 ? "fail" : "warn",
+      retry: true,
+      ok: ideas.length === 0,
+      detail: ideas.length ? `${ideas.length} stock idea(s): ${hits.slice(0, 5).map((h) => `${h.label} ("${h.line}")`).join("; ")}` : "clean"
+    });
+  }
+  if (opts.expectContrast) {
+    const syllables = (re) => parsed.sections.filter((s) => re.test(s.tag)).flatMap((s) => s.lines).map((l) => estimateSyllables(l.replace(/\([^)]*\)/g, " "))).filter((n) => n > 0);
+    const verse = syllables(/^verse/);
+    const chorus = syllables(/^(chorus|hook|refrain)/);
+    const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const gap = verse.length && chorus.length ? Math.abs(avg(verse) - avg(chorus)) : Infinity;
+    checks.push({
+      id: "section-contrast",
+      severity: "warn",
+      retry: true,
+      ok: gap >= 1.5,
+      detail: Number.isFinite(gap) ? `verse and chorus lines differ by ${gap.toFixed(1)} syllables on average (want 1.5+)` : "no verse/chorus pair to compare"
+    });
+  }
+  {
     const image = String(opts.centralImage || "").trim();
     if (image) {
       const keyWords = distinctTokens(image);
       let appearances = 0;
-      const lowerLines = (parsed.lyricLines || []).map((l) => l.toLowerCase());
+      const lowerLines = (parsed.lyricLines || []).map(fold);
       for (const line of lowerLines) {
         for (const w of keyWords) {
           if (w.length > 3 && line.includes(w.slice(0, 5))) {
@@ -21077,38 +21486,7 @@ function runChecks(draft, opts) {
   return { checks, failCount, warnCount };
 }
 
-// server/engine/pipeline.ts
-var ENGINE_VERSION = "v3.2-multigenre";
-var ENGINE_MODEL = "gpt-4.1";
-var EngineNotAvailable = class extends Error {
-  code = "engine_not_available";
-};
-var EngineFailure = class extends Error {
-  code = "engine_all_drafts_failed";
-  status = 422;
-  reasons;
-  constructor(reasons) {
-    super("The writing didn't meet the bar this time. Let's try again \u2014 you were not charged.");
-    this.reasons = reasons;
-  }
-};
-function genreKey(s) {
-  return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9&]/g, "");
-}
-function resolveGenre(curriculum, genre) {
-  const norm = genreKey(genre);
-  for (const pack of Object.values(curriculum.genres)) {
-    const candidates = [pack.id, pack.name, ...pack.aliases].map(genreKey);
-    if (candidates.includes(norm)) return pack;
-  }
-  return null;
-}
-function voiceLine(vocals) {
-  const v = String(vocals || "Female Solo");
-  if (/duet|group/i.test(v)) return "duet vocals";
-  if (/male/i.test(v) && !/female/i.test(v)) return "male vocal";
-  return "female vocal";
-}
+// server/engine/json.ts
 function parseFirstJson(text) {
   const start = text.search(/[{[]/);
   if (start === -1) throw new Error("no JSON found");
@@ -21134,6 +21512,420 @@ function parseFirstJson(text) {
   }
   throw new Error("unbalanced JSON");
 }
+
+// server/engine/melody.ts
+var VERSE_SHAPES = [
+  { id: "talk", write: "verses sit low and move by small steps, close to speech", sound: "low, speech-like verse melody" },
+  { id: "fall", write: "each verse line starts high and falls, so the weight lands on the last word", sound: "falling verse phrases" },
+  { id: "climb", write: "verse lines climb a little higher each time, then drop back on the fourth", sound: "verse melody that climbs line by line" },
+  { id: "answer", write: "verse lines come in pairs: a question left hanging, then a shorter answer", sound: "question-and-answer verse phrasing" },
+  { id: "drone", write: "verses stay on one or two notes so the rhythm carries them", sound: "near one-note rhythmic verse" },
+  { id: "arch", write: "each verse line rises to one stressed word in the middle and comes back down", sound: "arching verse phrases" }
+];
+var CHORUS_SHAPES = [
+  { id: "leap", density: "short", write: "the chorus jumps up on the hook's key word and holds it; few words, long notes", sound: "chorus leaps up onto long held notes" },
+  { id: "stairs", density: "short", write: "the chorus steps downward from its highest note, one short phrase at a time", sound: "descending stepwise chorus from a high first note" },
+  { id: "tumble", density: "long", write: "the chorus tumbles out in quick syllables and lands hard on the hook", sound: "fast tumbling chorus phrases landing on the hook" },
+  { id: "chant", density: "short", write: "the chorus is a short rhythmic chant a room could shout back", sound: "short chanted chorus with group response" },
+  { id: "wave", density: "long", write: "the chorus rolls up and down in long connected lines with no gaps", sound: "long rolling legato chorus lines" },
+  { id: "drop", density: "short", write: "the chorus goes lower and closer than the verse, so it draws people in", sound: "chorus drops lower and closer than the verse" }
+];
+var LIFTS = [
+  { id: "fifth", write: "sits about a fifth above the verse", sound: "about a fifth above the verse" },
+  { id: "third", write: "sits about a third above the verse, a small lift that feels natural", sound: "a gentle third above the verse" },
+  { id: "octave", write: "reaches an octave above the verse at its peak", sound: "peaking an octave above the verse" },
+  { id: "late", write: "stays near the verse at first and only opens to its top note in the last chorus", sound: "saving the top note for the final chorus" }
+];
+var HOOK_RHYTHMS = [
+  { id: "pickup", write: "the hook starts before the beat, on a pickup", sound: "hook starts on a pickup before the beat" },
+  { id: "offbeat", write: "the hook's stresses land between the beats", sound: "syncopated off-beat hook" },
+  { id: "downbeat", write: "the hook lands squarely on beat one", sound: "hook lands on beat one" },
+  { id: "gap", write: "the hook is split by a rest, so the silence is part of it", sound: "hook split by a sudden rest" },
+  { id: "triplet", write: "the hook rolls in groups of three across the beat", sound: "rolling triplet hook" },
+  { id: "stretch", write: "one word of the hook is stretched over several notes", sound: "one hook word stretched across several notes" }
+];
+var VERSE_RHYMES = [
+  { id: "abcb", write: "verses rhyme only lines two and four", sound: "" },
+  { id: "abab", write: "verses rhyme every other line", sound: "" },
+  { id: "aaba", write: "verses rhyme three lines and leave the third one open", sound: "" },
+  { id: "inner", write: "verses rhyme lines two and four, with one more rhyme tucked inside a line", sound: "" },
+  { id: "slant", write: "verses rhyme in pairs, using near-rhymes a listener still hears as rhymes", sound: "" }
+];
+var HARMONIES = [
+  { id: "open", mood: "any", write: "", sound: "minor verse opening to major in the chorus" },
+  { id: "borrow", mood: "bright", write: "", sound: "major key with one borrowed minor chord at the turn" },
+  { id: "loop", mood: "any", write: "", sound: "two-chord loop with the bass line changing under the chorus" },
+  { id: "unresolved", mood: "heavy", write: "", sound: "minor key that never fully resolves" },
+  { id: "rising", mood: "any", write: "", sound: "bass line climbing step by step into the chorus" },
+  { id: "pedal", mood: "any", write: "", sound: "chords shifting over one held bass note" },
+  { id: "lifted", mood: "bright", write: "", sound: "bright major chords with a late key lift" }
+];
+var OPENINGS = [
+  { id: "cold-hook", write: "start cold on the chorus or hook, with no intro", sound: "opens cold on the hook" },
+  { id: "riff", write: "open on a short instrumental riff that comes back later in the song", sound: "opens on a signature riff" },
+  { id: "straight-in", write: "the voice and the full groove start together on the first word of verse one", sound: "voice and full groove from bar one" },
+  { id: "spoken", write: "open with one spoken line, as if the tape caught the singer mid-sentence", sound: "opens on one spoken line" },
+  { id: "bare-voice", write: "open with one line sung with no instruments, then the band enters", sound: "opens a cappella, then the band enters" },
+  { id: "call", write: "open on an ad-lib or a call that the backing voices answer", sound: "opens on a vocal call and answer" },
+  { id: "rhythm", write: "open on drums or a hand rhythm alone, then the voice", sound: "opens on rhythm alone" },
+  { id: "close", write: "open quietly on verse one with a single instrument", sound: "opens on one voice and one instrument" }
+];
+var ARRANGEMENTS = [
+  { id: "layers", write: "add one layer every section", sound: "one new layer each section" },
+  { id: "cutout", write: "stay full, then cut almost everything out just before the last chorus", sound: "full band that cuts out before the last chorus" },
+  { id: "halves", write: "verses on one instrument, choruses with everyone", sound: "bare verses against full choruses" },
+  { id: "half-time", write: "drop to half-time in the bridge", sound: "half-time bridge" },
+  { id: "cold-end", write: "end suddenly on the last sung word", sound: "ends cold on the last word" },
+  { id: "long-ride", write: "ride one groove and let the voices build on top", sound: "steady groove while voices stack up" }
+];
+function seededRandom(seed) {
+  let h = 1779033703 ^ seed.length;
+  for (let i = 0; i < seed.length; i++) {
+    h = Math.imul(h ^ seed.charCodeAt(i), 3432918353);
+    h = h << 13 | h >>> 19;
+  }
+  let a = h >>> 0;
+  return () => {
+    a = a + 1831565813 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+var SLOTS = ["verse", "chorus", "lift", "hook", "rhyme", "harmony", "opening", "arrangement"];
+function recentBySlot(recent) {
+  const out = {};
+  for (const signature of recent) {
+    const ids = String(signature).split(".");
+    if (ids.length !== SLOTS.length) continue;
+    SLOTS.forEach((slot, i) => (out[slot] ||= []).push(ids[i]));
+  }
+  return out;
+}
+function pick(options, used = [], random) {
+  let pool = options;
+  for (const id of used) {
+    const next = pool.filter((o) => o.id !== id);
+    if (next.length < 2) break;
+    pool = next;
+  }
+  return pool[Math.floor(random() * pool.length)];
+}
+var HEAVY = /\b(grief|griev\w*|loss|lost|ache|aching|heartbreak|break-?up|miss\w*|mourn\w*|lonel\w*|regret\w*|goodbye|letting go|remember\w*|anger|betray\w*|duelo|tristeza|despecho|extran\w*|deuil|saudade)\b/;
+var BRIGHT = /\b(celebrat\w*|party|joy\w*|gratitude|thank\w*|proud|pride|new love|dance|flirt\w*|wedding|birthday|fiesta|celebr\w*|festa|fete)\b/;
+function planMelody(inputs) {
+  const random = seededRandom(inputs.seed);
+  const used = recentBySlot(inputs.recent || []);
+  const mood = fold(inputs.mood || "");
+  const heavy = HEAVY.test(mood);
+  const bright = !heavy && BRIGHT.test(mood);
+  const verse = pick(VERSE_SHAPES, used.verse, random);
+  const chorus = pick(inputs.rap ? CHORUS_SHAPES.filter((c) => c.density === "short") : CHORUS_SHAPES, used.chorus, random);
+  const lift = chorus.id === "drop" ? { id: "under", write: "stays below the verse until the last chorus", sound: "opening up only in the last chorus" } : pick(LIFTS, used.lift, random);
+  const hookRhythm = pick(HOOK_RHYTHMS, used.hook, random);
+  const rhyme = pick(VERSE_RHYMES, used.rhyme, random);
+  const harmony = pick(
+    HARMONIES.filter((h) => h.mood === "any" || h.mood === "bright" && !heavy || h.mood === "heavy" && !bright),
+    used.harmony,
+    random
+  );
+  const opening = pick(OPENINGS, used.opening, random);
+  const arrangement = pick(ARRANGEMENTS, used.arrangement, random);
+  const density = fold(inputs.wordDensity || "");
+  const verseSyllables = /high|dense/.test(density) ? [10, 14] : /low/.test(density) ? [6, 8] : [8, 11];
+  const shift = chorus.density === "short" ? -4 : 4;
+  const chorusSyllables = [Math.max(3, verseSyllables[0] + shift), Math.max(5, verseSyllables[1] + shift)];
+  const feature = [];
+  if (!inputs.instrumentsLocked) {
+    const palette = [...inputs.palette || []].filter(Boolean);
+    while (palette.length && feature.length < 2) feature.push(palette.splice(Math.floor(random() * palette.length), 1)[0]);
+  }
+  return {
+    signature: [verse, chorus, lift, hookRhythm, rhyme, harmony, opening, arrangement].map((o) => o.id).join("."),
+    verse,
+    chorus,
+    lift,
+    hookRhythm,
+    rhyme,
+    harmony,
+    opening,
+    arrangement,
+    feature,
+    verseSyllables,
+    chorusSyllables
+  };
+}
+var RAP_VERSES = `- Verses: rap them, in this style's own flow; never explain them.
+  - Put us inside one moment, then the next: what is in the hand, on the wall, being said out loud. Say each fact once and move on. Never add up, recap or explain the story.
+  - Each bar is one breath with four strong beats, usually 9-14 syllables. Break the flow at least once a verse: a run of short bars, a pause, a bar that spills into the next.
+  - Rhyme on the last stressed sounds, two or more syllables when you can, near rhymes welcome. Carry one sound through several bars and drop extra rhymes inside the bars. Never rhyme a word with itself.
+  - Get the wit from the story's own objects: a double meaning, a comparison, a punchline that closes a run of bars.
+  - Plain things that would be in that place anyway may appear. New people, names, brands, dates and events may not.`;
+function melodyForWriter(plan, opts = {}) {
+  const lines = opts.rap ? [
+    RAP_VERSES,
+    `- Hook: ${plan.chorus.write}. ${sentence(plan.hookRhythm.write)}. ${lineLength(plan.chorusSyllables)}, clearly shorter than the bars.`
+  ] : [
+    `- Verses: ${plan.verse.write.replace(/^verses /, "")}. ${lineLength(plan.verseSyllables)}; ${plan.rhyme.write.replace(/^verses /, "")}.`,
+    `- Chorus: ${plan.chorus.write}. It ${plan.lift.write}. ${sentence(plan.hookRhythm.write)}. ${lineLength(plan.chorusSyllables)}, so it can never sound like the verse sung louder.`
+  ];
+  lines.push(`- Opening: ${plan.opening.write}.`, `- Arrangement: ${plan.arrangement.write}.`);
+  return lines.join("\n");
+}
+var lineLength = ([lo, hi]) => `Every line is ${lo}-${hi} syllables (about ${Math.max(2, Math.round(lo * 0.75))}-${Math.round(hi * 0.8)} words)`;
+var sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+function melodyForSound(plan, opts = {}) {
+  const parts = [
+    opts.rap ? "" : plan.verse.sound,
+    `${plan.chorus.sound}, ${plan.lift.sound}`,
+    plan.hookRhythm.sound,
+    plan.harmony.sound,
+    plan.opening.sound,
+    plan.arrangement.sound
+  ].filter(Boolean);
+  const feature = plan.feature.length ? ` ${sentence(plan.feature.join(" and "))} up front.` : "";
+  return `Melody: ${parts.join("; ")}.${feature}`;
+}
+var SOUND_SECTION = /(^###\s*suno\s+prompt\s*$\r?\n)([\s\S]*?)(?=^###\s)/im;
+var MAX_SOUND_WORDS = 118;
+function addMelodyToSound(draft, plan, opts = {}) {
+  return draft.replace(SOUND_SECTION, (_all, head, body) => {
+    const own = body.replace(/\s*Melody:[\s\S]*$/i, "").trim();
+    if (!own) return _all;
+    const melody = melodyForSound(plan, opts);
+    const room = MAX_SOUND_WORDS - melody.split(/\s+/).length;
+    const words = own.split(/\s+/);
+    const kept = words.length <= room ? own : `${words.slice(0, room).join(" ").replace(/[,;:\s]+$/, "")}.`;
+    return `${head}${kept}${/[.!?]$/.test(kept) ? "" : "."} ${melody}
+
+`;
+  });
+}
+
+// server/engine/editor.ts
+var MAX_SWAPS = 8;
+var lineKey = (s) => fold(s).replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+var adlibsOf = (s) => s.match(/\([^)]*\)/g) || [];
+var withoutAdlibs = (s) => s.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+function editableLines(draft, opts) {
+  const parsed = parseDraft(draft);
+  const hook = lineKey(parsed.title || "");
+  const keep = new Set((opts.keep || []).map(lineKey));
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const section of parsed.sections) {
+    for (const line of section.lines) {
+      const key = lineKey(line);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      if (keep.has(key)) continue;
+      if (hook && (key === hook || ` ${key} `.includes(` ${hook} `))) continue;
+      const stock = stockIdeasIn(line, opts.story, { sacred: opts.sacred });
+      const banned = bannedPhrasesIn(line, opts.bannedPhrases || [], opts.story);
+      const flag = stock[0]?.label || (banned.length ? `the stock phrase "${banned[0]}"` : void 0);
+      out.push({ n: out.length + 1, line, section: section.tag, flag });
+    }
+  }
+  return out;
+}
+function editorPrompt(candidates, opts) {
+  const lang = String(opts.language || "English").trim();
+  const listing = candidates.map((c) => `${c.n}. (${c.section.split(/[—:,-]/)[0].trim()}) ${c.line}${c.flag ? `   <<< STOCK: ${c.flag}` : ""}`).join("\n");
+  const source = opts.story.trim() ? `THE STORY (the only source of facts):
+${opts.story.trim()}` : `There is no personal story. The song is about: ${opts.about || "the subject of the lines below"}. Use ordinary real things anyone could own or do. Never invent names, dates or places.`;
+  return `You are a lyric line editor. Swap only the lines that any stranger could have sung about their own life.
+
+${source}
+
+THE LINES:
+${listing}
+
+Every line marked STOCK must be swapped. Then look for other generic lines: ones with no person, object, place, action or spoken words in them. At most ${MAX_SWAPS} swaps in total. Leave good lines alone, including plain honest ones that carry the feeling.
+
+Each new line must:
+- say something true from the story, using a detail the song has not used yet when there is one
+- be singable to the same tune: about the same number of syllables, and the same end rhyme if the old line rhymed
+- sound like a person talking, not like poetry${/^english$/i.test(lang) ? "" : `
+- be in natural ${lang}`}
+- add no name, number, place or event that the story does not give you
+
+Return ONLY a JSON array, for example [{"n":3,"line":"the new line"}]. Return [] if nothing needs changing.`;
+}
+function allowed(oldLine, newLine, flagged, partnerKeys, known, opts) {
+  if (!newLine || newLine.length > 140 || /[\r\n[\]{}#<>]/.test(newLine)) return false;
+  if (lineKey(newLine) === lineKey(oldLine) || !lineKey(newLine)) return false;
+  if (stockIdeasIn(newLine, opts.story, { sacred: opts.sacred }).length) return false;
+  if (bannedPhrasesIn(newLine, opts.bannedPhrases || [], opts.story).length) return false;
+  const before = estimateSyllables(withoutAdlibs(oldLine));
+  const after = estimateSyllables(withoutAdlibs(newLine));
+  if (Math.abs(before - after) > 3) return false;
+  const knownWords = new Set(foldedWords(known));
+  if (storyNames(newLine).some((name) => !knownWords.has(fold(name)))) return false;
+  if ((newLine.match(/\d+/g) || []).some((d) => !known.includes(d))) return false;
+  const oldKey = rhymeKey(withoutAdlibs(oldLine));
+  const rhymed = oldKey !== null && partnerKeys.includes(oldKey);
+  if (rhymed && !flagged) {
+    const newKey = rhymeKey(withoutAdlibs(newLine));
+    const vowel = (k) => (k || "").match(/^[aeiouy]+/)?.[0] || "";
+    if (!newKey || newKey !== oldKey && vowel(newKey) !== vowel(oldKey)) return false;
+  }
+  return true;
+}
+async function editGenericLines(draft, opts) {
+  const untouched = { draft, swapped: [] };
+  const candidates = editableLines(draft, opts);
+  if (!candidates.length) return untouched;
+  let proposals;
+  try {
+    proposals = parseFirstJson(await opts.generate(editorPrompt(candidates, opts)));
+  } catch {
+    return untouched;
+  }
+  if (!Array.isArray(proposals)) return untouched;
+  const parsed = parseDraft(draft);
+  const known = `${opts.story}
+${opts.about || ""}
+${draft}`;
+  const swaps = /* @__PURE__ */ new Map();
+  for (const p of proposals) {
+    if (swaps.size >= MAX_SWAPS) break;
+    const target = candidates.find((c) => c.n === Number(p?.n));
+    if (!target || swaps.has(lineKey(target.line))) continue;
+    const to = String(p?.line || "").trim().replace(/^["“](.*)["”]$/, "$1").trim();
+    const section = parsed.sections.find((s) => s.lines.includes(target.line));
+    const at = section ? section.lines.indexOf(target.line) : -1;
+    const partners = section ? section.lines.filter((_, i) => i !== at && Math.abs(i - at) <= 2).map((l) => rhymeKey(withoutAdlibs(l))).filter((k) => !!k) : [];
+    if (!allowed(target.line, to, !!target.flag, partners, known, opts)) continue;
+    swaps.set(lineKey(target.line), { from: target.line, to });
+  }
+  if (!swaps.size) return untouched;
+  const lyricsAt = draft.search(/^###\s*lyrics\s*$/im);
+  const body = draft.slice(lyricsAt).split(/\r?\n/).map((raw) => {
+    if (/^\s*\[/.test(raw)) return raw;
+    const swap = swaps.get(lineKey(raw));
+    if (!swap) return raw;
+    const adlibs = adlibsOf(raw);
+    return adlibs.length && !adlibsOf(swap.to).length ? `${swap.to} ${adlibs.join(" ")}` : swap.to;
+  }).join("\n");
+  return { draft: draft.slice(0, lyricsAt) + body, swapped: [...swaps.values()] };
+}
+function stockCount(draft, story, sacred = false) {
+  return distinctIdeas(findStockLines(parseDraft(draft).lyricLines, story, { sacred })).length;
+}
+async function polishSong(draft, opts) {
+  if (!/^###\s*lyrics\s*$/im.test(draft)) return { draft, swapped: [] };
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ draft, swapped: [] }), opts.timeoutMs ?? 25e3);
+  });
+  const result = await Promise.race([editGenericLines(draft, opts), late]).catch(() => ({ draft, swapped: [] }));
+  clearTimeout(timer);
+  const before = parseDraft(draft);
+  const after = parseDraft(result.draft);
+  const whole = after.title === before.title && after.sections.length === before.sections.length && after.lyricLines.length === before.lyricLines.length;
+  return whole && stockCount(result.draft, opts.story, opts.sacred) <= stockCount(draft, opts.story, opts.sacred) ? result : { draft, swapped: [] };
+}
+function dropWorkingNotes(draft) {
+  const start = draft.search(/^###\s*lyrics\s*$/im);
+  if (start < 0) return draft;
+  return draft.slice(0, start) + draft.slice(start).replace(/[ \t]*\([^()\n]* \/ [^()\n]*\)/g, "");
+}
+
+// server/models.ts
+var SONG_MODEL = "gpt-6.2-sol";
+function writerModel() {
+  return (process.env.OPENAI_TEXT_MODEL || "").trim() || SONG_MODEL;
+}
+function thinksFirst(model) {
+  return !/^(ft:)?(gpt-4|gpt-3|chatgpt-4)/i.test(model);
+}
+var DRAFT_TIME_LIMIT_MS = 75e3;
+var THINKING_ROOM = 25e3;
+var OLD_LIMIT = { write: 4096, helper: 4096, plan: 2048, edit: 2048 };
+var OLD_TEMPERATURE = { write: 0.8, plan: 0.2, edit: 0.7 };
+var EFFORT = "low";
+function chatRequest(model, job, messages) {
+  if (!thinksFirst(model)) {
+    const temperature = OLD_TEMPERATURE[job];
+    return { model, messages, max_tokens: OLD_LIMIT[job], ...temperature === void 0 ? {} : { temperature } };
+  }
+  return { ...plainRequest(model, messages), reasoning_effort: EFFORT };
+}
+function plainRequest(model, messages) {
+  return {
+    model,
+    messages: messages.map((m) => m.role === "system" ? { ...m, role: "developer" } : m),
+    max_completion_tokens: THINKING_ROOM
+  };
+}
+var isSwitchedOff = (e) => e?.code === "model_not_found" || e?.code === "model_deprecated" || e?.status === 404 || e?.status === 410;
+var isRefusedSetting = (e) => e?.status === 400 && (/^unsupported_/.test(e?.code || "") || /unsupported (parameter|value)/i.test(e?.message || ""));
+async function withSafetyNet(model, job, messages, send) {
+  const attempt = async (name) => {
+    try {
+      return await send(chatRequest(name, job, messages));
+    } catch (e) {
+      if (!isRefusedSetting(e)) throw e;
+      console.error(`[models] ${name} refused a setting, retrying with the basics:`, e?.message);
+      return send(plainRequest(name, messages));
+    }
+  };
+  try {
+    return await attempt(model);
+  } catch (e) {
+    if (!isSwitchedOff(e) || model === SONG_MODEL) throw e;
+    console.error(`[models] ${model} is not available, using ${SONG_MODEL}. Update OPENAI_TEXT_MODEL / ENGINE_MODEL:`, e?.message);
+    return attempt(SONG_MODEL);
+  }
+}
+async function askOpenAI(client, model, job, messages) {
+  const response = await withSafetyNet(model, job, messages, (body) => client.chat.completions.create(body));
+  const choice = response.choices?.[0];
+  const text = choice?.message?.content?.trim() || "";
+  if (!text) {
+    throw Object.assign(new Error(`OpenAI text generation returned no text (${model}, ${choice?.finish_reason || "no reason given"}).`), {
+      status: 502,
+      code: "openai_no_text"
+    });
+  }
+  return text;
+}
+async function streamOpenAI(client, model, job, messages) {
+  return withSafetyNet(model, job, messages, (body) => client.chat.completions.create({ ...body, stream: true }));
+}
+
+// server/engine/pipeline.ts
+var ENGINE_VERSION = "v3.3-story-melody";
+var ENGINE_MODEL = SONG_MODEL;
+var EngineNotAvailable = class extends Error {
+  code = "engine_not_available";
+};
+var EngineFailure = class extends Error {
+  code = "engine_all_drafts_failed";
+  status = 422;
+  reasons;
+  constructor(reasons) {
+    super("The writing didn't meet the bar this time. Let's try again \u2014 you were not charged.");
+    this.reasons = reasons;
+  }
+};
+function genreKey(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9&]/g, "");
+}
+function resolveGenre(curriculum, genre) {
+  const norm = genreKey(genre);
+  for (const pack of Object.values(curriculum.genres)) {
+    const candidates = [pack.id, pack.name, ...pack.aliases].map(genreKey);
+    if (candidates.includes(norm)) return pack;
+  }
+  return null;
+}
+function voiceLine(vocals) {
+  const v = String(vocals || "Female Solo");
+  if (/duet|duo|group/i.test(v)) return "duet vocals";
+  if (/male/i.test(v) && !/female/i.test(v)) return "male vocal";
+  return "female vocal";
+}
 async function planJson(generate, prompt) {
   try {
     return parseFirstJson(await generate(prompt, "plan"));
@@ -21147,33 +21939,45 @@ var STOPWORDS = new Set(
   "the a an and or but so of to in on at for with from by is are was were be been am i you he she it we they me him her them my your his its our their this that these those as if then than when where what who how not no yes do does did done have has had will would could should can just really very about into over under again there here all any some one two also".split(" ")
 );
 function storyTokens(story) {
-  const seen = /* @__PURE__ */ new Set();
-  for (const raw of String(story).toLowerCase().split(/[^a-z']+/)) {
-    const w = raw.replace(/'/g, "");
+  const seen = new Set(storyNames(story).map(fold));
+  for (const w of foldedWords(story)) {
     if (w.length > 4 && !STOPWORDS.has(w)) seen.add(w);
   }
   return [...seen];
 }
-var OPEN_VOWEL_END = /[aeiou]y?$|[aeiou]h?$|ow$|ay$|igh$/i;
+var SPEAKING_WORDS = new Set(
+  "i im ive ill you youre youll your he she they we me my us dont didnt cant wont never not aint still yo tu me te no nunca je tu moi te ne pas eu voce nao".split(" ")
+);
+var OPEN_VOWEL_END = /(?:[aiou]|[aeiou]y|[aeiou]e|ee|oh|ah|ow|igh)$/;
 function scoreHook(hook, tokens) {
-  const words = hook.trim().split(/\s+/).filter(Boolean);
+  const words = foldedWords(hook);
   let score = 0;
   if (words.length >= 2 && words.length <= 6) score += 2;
-  if (words.length === 7) score += 1;
-  const lower = hook.toLowerCase();
-  if (tokens.some((t) => lower.includes(t.slice(0, 5)))) score += 2;
-  const last = words[words.length - 1] || "";
-  if (OPEN_VOWEL_END.test(last)) score += 1;
+  else if (words.length <= 8 && words.length > 6) score += 1;
+  const stems = new Set(tokens.map((t) => t.slice(0, 5)));
+  const fromStory = new Set(words.filter((w) => w.length > 2 && stems.has(w.slice(0, 5))));
+  score += Math.min(3, fromStory.size) * 2;
+  const generic = words.filter((w) => GENERIC_HOOK_WORDS.has(w) && !fromStory.has(w)).length;
+  score -= generic;
+  if (words.some((w) => SPEAKING_WORDS.has(w))) score += 1.5;
+  if (stockIdeasIn(hook).length) score -= 3;
+  if (OPEN_VOWEL_END.test(words[words.length - 1] || "")) score += 0.5;
   if (/["“”:;]/.test(hook)) score -= 1;
   return score;
 }
 var IMAGE_MODIFIERS = new Set(
   "the a an my your his her our their this that of in on at with and or to for from by between beneath beyond around through without within into onto over under us we you me it old broken little big small warm cold soft hard bright dark faded fading last first final only one two every long short sweet gentle quiet loud deep high low new young lost sweetest".split(" ")
 );
-function isConcreteImage(image, abstractionWords) {
-  const abstract = new Set(abstractionWords.map((w) => w.toLowerCase()));
-  const words = String(image).toLowerCase().split(/[^a-z]+/).filter(Boolean);
-  return words.some((w) => !abstract.has(w) && !IMAGE_MODIFIERS.has(w) && w.length > 2);
+var imageWords = (image) => foldedWords(image).filter((w) => w.length > 2 && !IMAGE_MODIFIERS.has(w));
+function isConcreteImage(image, abstractionWords, story = "") {
+  const abstract = new Set(abstractionWords.map(fold));
+  const own = new Set(foldedWords(story));
+  return imageWords(image).some((w) => !abstract.has(w) && (!isStockImageWord(w) || own.has(w)));
+}
+function imageIsFromStory(image, story, language) {
+  if (storyTokens(story).length < 2 || !storyMatchesLyricLanguage(story, language)) return true;
+  const stems = new Set(foldedWords(story).filter((w) => w.length > 2).map((w) => w.slice(0, 5)));
+  return imageWords(image).some((w) => stems.has(w.slice(0, 5)));
 }
 function picksBlock(inputs) {
   const picks = [];
@@ -21209,7 +22013,7 @@ Return JSON with exactly these string fields:
   "purpose": "what this song is FOR (dance, testify, feel seen, flirt, grieve...)",
   "pov": "who is speaking, to whom, and why now",
   "turn": "what changes inside this song \u2014 where it starts, where it turns, where it lands",
-  "centralImage": "ONE real object or place you could photograph \u2014 a thing with edges, named in 2-5 plain words. GOOD: a chipped coffee mug, the back porch steps, his old army jacket, a bus transfer ticket, the kitchen radio. BAD (rejected): sunlight, colors, the distance, a long goodbye, our love, the space between us \u2014 those are moods, not things. From the story when there is one; universal-but-real for the theme when there isn't (an object anyone could own \u2014 never a fake personal detail).",
+  "centralImage": "ONE real object or place you could photograph, named in 2-5 plain words. ${story ? "Take it straight from the story, in the story's own words: the thing someone held, wore, cooked, drove, fixed or kept. Choose the oddest true detail over the prettiest one." : "Something ordinary anyone could own, with a use and a wear mark \u2014 never a fake personal detail."} REJECTED: weather, light, colors, distance, memories, promises, lighthouses, angels, wings, stars \u2014 those are moods or stock pictures, not this person's things.",
   "spec": {
     "tempo": "a BPM range for THIS song, inside the room's range",
     "groove": "straight / swung / half-time \u2014 the feel for THIS song",
@@ -21244,28 +22048,38 @@ function validateBrief(raw, card, landing) {
   return brief;
 }
 function hooksPrompt(story, brief, card, inputs) {
-  const source = story ? `built from THIS story's actual details \u2014 never a generic phrase that could belong to anyone's song` : `built from the core emotion and the user's choices \u2014 concrete and singable, but NEVER inventing fake personal details`;
-  const storyBlock = story ? `
-THE STORY:
-${story}` : "";
+  const source = story ? `built from something that happens, is said, or is named in THIS story \u2014 a stranger should not be able to guess the song it belongs to` : `built from the core emotion and the user's choices \u2014 concrete and singable, but NEVER inventing fake personal details`;
+  const storyBlock = story ? `THE STORY:
+${story}
+
+` : "";
+  const used = cleanList(inputs.recentTitles);
   return `You are naming a song, the way real writers sing twenty and keep one. Return ONLY a JSON array of 12 strings.
 
-Each string is a hook/title candidate: short (2-6 words), rhythmic, emotionally loaded, ${source}. In this room (${card.name}), a hook that means two things at once beats a sincere flat one \u2014 but it must land naturally, never announced.
+${storyBlock}Each string is a hook/title candidate: short (2-6 words), rhythmic, emotionally loaded, ${source}. In this room (${card.name}), a hook that means two things at once beats a sincere flat one \u2014 but it must land naturally, never announced.
+
+Make the twelve genuinely different: some are things a person would say out loud, some an instruction, some a name or a place, some an action, some an ordinary phrase flipped. Do not drop a story word into a familiar love-song phrase. Avoid the words love, heart, forever, dream, soul, night and light.${used.length ? `
+This writer already has these titles, so stay away from them and their patterns: ${used.join("; ")}.` : ""}
 
 Core emotion: ${brief.coreEmotion}
 The turn: ${brief.turn}
-${picksBlock(inputs)}${storyBlock}`;
+${picksBlock(inputs)}`;
 }
-function sectionsPrompt(brief, hook, card) {
+function cleanList(list, max = 8) {
+  return (Array.isArray(list) ? list : []).map((x) => String(x || "").replace(/[\r\n]+/g, " ").trim().slice(0, 80)).filter(Boolean).slice(0, max);
+}
+function sectionsPrompt(brief, hook, card, melody, rap) {
   return `Plan the sections for one song. No lyrics. Return ONLY a JSON array of 4-8 objects like {"tag":"[Verse]","job":"..."}.
 
-Allowed tags: [Intro] [Verse] [Pre-Chorus] [Chorus] [Post-Chorus] [Hook] [Refrain] [Bridge] [Interlude] [Breakdown] [Build Up] [Drop] [Outro] (repeat [Verse]/[Chorus] as needed). A spoken or ad-lib [Intro] is legal; a cold open that starts on the [Chorus]/[Hook] with no intro is legal.
-Every job is one sentence saying what THAT section must do for THIS song (what verse 1 establishes, what the bridge reveals). The chorus/hook builds around "${hook}".
-THE VERSE CARRIES THE STORY \u2014 it is the substance. Plan the verses to be as long as the chorus or longer (about 6\u20138 lines each), each verse advancing the story with new, specific detail. A song whose verses are shorter than its chorus has no room for meaning \u2014 do NOT plan thin 4-line verses under a big repeating hook.
-CHOOSE THIS SONG'S OPENING \u2014 do NOT default to a soft intimate intro every time. Fit the opening to THIS room and story and vary it: a cold open straight on the hook/chorus; a spoken or ad-lib intro; a hard drop into verse 1 with no setup; one a-cappella line; a slow atmospheric build; or an intimate first verse. Genres that tend to lead with talking or with the chorus SHOULD. Name the opening move in the first section's job.
-SHAPE THE ARC FROM THE ROOM, NOT ONE TEMPLATE. Not every song needs a pre-chorus, a bridge in the same spot, or a giant final chorus \u2014 some ride one groove, some peak early, some end cold on a line. Let this room's conventions and dynamics decide where the energy sits. Each section's job names its DYNAMIC (where it sits on the rise-and-fall) AND how it CONTRASTS the section before it: a chorus is a different rhythmic and melodic idea than the verse (different cadence, line length, stress placement, melodic shape) \u2014 never the verse louder; a pre-chorus shifts the cadence to signal the lift; a bridge breaks the established pattern.
-Room conventions: ${card.name} \u2014 ${card.oneLine}
-How this room writes (plan the sections to honor these \u2014 if the room vamps, PLAN the vamp; if it opens cold or on the hook, open that way):
+Allowed tags: [Intro] [Verse] [Pre-Chorus] [Chorus] [Post-Chorus] [Hook] [Refrain] [Bridge] [Interlude] [Breakdown] [Build Up] [Drop] [Outro] (repeat [Verse]/[Chorus] as needed).
+Every job is one sentence saying what THAT section must do for THIS song (what verse 1 establishes, what the bridge reveals), and how its rhythm and energy differ from the section before it. The chorus/hook builds around "${hook}".
+The verses carry the story: as long as the chorus or longer (about 6-8 lines each), each adding something new and specific.
+
+THIS SONG'S MELODY PLAN (follow it, unless a room rule below plainly forbids part of it \u2014 then take the nearest thing the room allows):
+${melodyForWriter(melody, { rap })}
+
+The room: ${card.name} \u2014 ${card.oneLine}
+How this room writes (these rules win; if the room vamps, PLAN the vamp; not every song needs a pre-chorus, a bridge or a giant last chorus):
 ${card.writingDials.map((d) => `- ${d}`).join("\n")}
 Bars: ${brief.spec.barsPerSection}. The song's turn: ${brief.turn}. The central image: ${brief.centralImage}`;
 }
@@ -21283,7 +22097,7 @@ function validateSections(raw) {
   return plan;
 }
 function writerPrompt(args) {
-  const { core, pack, card, brief, hook, sections, story, vocals, variant, guidance, bannedPhrases, hookLocked, instrumentation, language } = args;
+  const { core, pack, card, brief, hook, sections, story, vocals, variant, guidance, bannedPhrases, hookLocked, instrumentation, language, melody, rap } = args;
   const lang = String(language || "English").trim();
   const languageLine = /^english$/i.test(lang) ? "" : `
 LANGUAGE: write ALL lyrics in ${lang} \u2014 natural, native phrasing a native speaker would sing, in the REGIONAL VARIETY of ${lang} this genre comes from (never a flattened, neutral standard), never translated-sounding. Bracket [tags] and the SUNO Prompt stay in ENGLISH; sung words in (parentheses) follow the lyrics' language. The Title is in ${lang}.
@@ -21291,12 +22105,32 @@ LANGUAGE: write ALL lyrics in ${lang} \u2014 natural, native phrasing a native s
   const sectionLines = sections.map((s) => `${s.tag} \u2014 ${s.job}`).join("\n");
   const approach = variant === "hook-first" ? "Approach: get the chorus singing first in your head, then build every verse toward it. Output in normal top-to-bottom order." : "Approach: write the song straight through, top to bottom, one voice, one sitting.";
   const banList = bannedPhrases.slice(0, 40).join("; ");
-  return `You are writing one real song for one specific person. Their story is the only source of truth \u2014 use their real details; never invent replacements for them.
+  return `You are writing one real song for one specific person.
+
+${story ? `=== THE STORY (their own words, and the only source of facts) ===
+${story}
+
+Before writing, find the five details only this person could have given you. Spread them across the song: names, places, what was said, what someone did with their hands. Never invent replacements for them.` : `=== NO STORY WAS GIVEN ===
+Write from the brief alone. Keep it universal but concrete. NEVER invent fake personal details \u2014 no invented names, streets, dates, or events pretending to be the user's.`}
 
 === THE ONE RULE ABOVE ALL ===
-Every line must be one a stranger could NOT have written about their own love. If a line would fit any love song ever made, it has failed \u2014 cut it and write the specific true thing instead. The test for the whole song: could two different people with different stories both receive it? If yes, you failed.
-BANNED \u2014 these are the machine's default phrases; using even one fails the song: ${banList}.
-No greeting-card abstractions (no "beat of my heart", "words I never spoke", "let the world slip away", "you complete me"). Concrete nouns over feeling-words. A real thing the listener can touch beats any adjective.
+If a stranger could have sung a line about their own life, it has failed: say the specific true thing instead. Concrete nouns over feeling-words. This covers the worn-out IDEAS however you reword them: time slipping away, storms and lighthouses, broken hearts, angels watching, tears like rain, guiding lights, learning to fly, fading memories, whispers and echoes, holding on forever.
+BANNED phrases \u2014 even one fails the song: ${banList}.
+
+=== THIS SONG ===
+Core emotion: ${brief.coreEmotion}
+Purpose: ${brief.purpose}
+Point of view: ${brief.pov}
+The turn: ${brief.turn}
+Musical spec: tempo ${brief.spec.tempo}; groove ${brief.spec.groove}; ${brief.spec.barsPerSection}; word density ${brief.spec.wordDensity}.
+The central image: ${brief.centralImage} \u2014 the song returns to it and it means more each time.
+${hookLocked ? `The hook (and title) is FIXED: ${hook}. Use it exactly as the Title and lead the chorus with it, word-for-word.` : `Suggested hook: ${hook} \u2014 keep it, or sharpen it into a stronger, more specific hook straight from the story. Whatever you choose becomes BOTH the Title AND the line that leads the chorus, word-for-word. Title and chorus must use the SAME hook.`}
+Section plan:
+${sectionLines}
+
+=== THIS SONG'S MELODY (write words that force this tune; the room's rules win where they disagree) ===
+${melodyForWriter(melody, { rap })}
+Verse and chorus are two different rhythmic ideas: different line length, different stresses, different shape.
 
 === THE CRAFT (applies to every song) ===
 ${core}
@@ -21311,33 +22145,12 @@ How the writing changes in this room:
 ${card.writingDials.map((d) => `- ${d}`).join("\n")}
 What makes it a parody (avoid every one of these): ${card.parodyTraps}
 
-=== THIS SONG'S BRIEF ===
-Core emotion: ${brief.coreEmotion}
-Purpose: ${brief.purpose}
-Point of view: ${brief.pov}
-The turn: ${brief.turn}
-Musical spec: tempo ${brief.spec.tempo}; groove ${brief.spec.groove}; ${brief.spec.barsPerSection}; word density ${brief.spec.wordDensity}.
-The central image: ${brief.centralImage} \u2014 the song returns to it; the feelings live in and around this real thing, never floating free. If the room welcomes a second meaning, this image carries it.
-${hookLocked ? `The hook (and title) is FIXED: ${hook}. Use it exactly as the Title and lead the chorus with it, word-for-word.` : `Suggested hook: ${hook} \u2014 keep it, or sharpen it into a stronger, more specific hook straight from the story. Whatever you choose becomes BOTH the Title AND the line that leads the chorus, word-for-word. Title and chorus must use the SAME hook.`}
-Section plan:
-${sectionLines}
-
-=== THE PERFORMANCE (write it like a live record, richly directed) ===
+=== THE PERFORMANCE ===
 ${card.performance.prose}
-This room's delivery colors: ${card.performance.deliveryTags.map((t) => t.replace(/[[\]]/g, "").toLowerCase()).join(", ")}.
 Include AT LEAST ${card.performance.minAdlibs} adlib/backing lines across the song (density: ${card.performance.adlibDensity}).
-Direct the performance INTO the song \u2014 this is what turns a lyric sheet into a record:
-- Give each section a DESCRIPTIVE header on its own line that names the section AND how it's performed \u2014 who sings, the arrangement, the dynamics. e.g. [Verse 1 \u2014 singing, lead only, choir hums softly], [Chorus 1 \u2014 full harmonies, crowd claps light], [Bridge \u2014 band pulls back, spotlight on the lead]. Rich detail is GOOD; it guides the render. (A short folded form like [Chorus: belted] is also fine.)
-- You may open with a production/setting header ([Live Performance \u2014 small theater], [Production: slow-burn R&B, ~80 BPM, live piano, hip-hop drums, ambient pads]) and close with a stage direction ([final chord rings, choir fades]).
-- Parentheses are HEARD and do double duty: (1) sung backing/adlibs, labeled \u2014 (Choir: "the words they sing"), (Ad-lib: "I'm sorry"), (background: "oohs") \u2014 put the actual short sung words in quotes after the label; and (2) short scene directions \u2014 (crowd cheers), (piano breathes). Use them freely where a singer answers or the room reacts.
-- Build the WHOLE-SONG ARC from THIS room, not a fixed shape: let the room set the opening (cold on the hook, a spoken/ad-lib intro, a hard drop-in, or an intimate build \u2014 follow the section plan's opening) and where the energy peaks. It rises and falls across the song, never flat \u2014 but not every song bridges in the same place or ends on a giant final chorus; some peak early, some end cold on a line.
-- CONTRAST the sections in more than volume: verse and chorus are different rhythmic and melodic IDEAS. The chorus changes the cadence, the syllables per line, where the stresses land against the beat, and the melodic contour \u2014 it is NEVER the verse sung louder. A pre-chorus shifts the rhythm to telegraph the lift; a bridge breaks the pattern with a new cadence and a new angle. Give the verses their own flow and the hook its own.
-- Density follows the arc \u2014 lighter where the room breathes, fuller where it peaks. Match this room's character above.
-- Your final hook (the Title) leads the chorus (or [Hook]) and appears word-for-word.
-
-${story ? `=== THE STORY (the user's own words) ===
-${story}` : `=== NO STORY WAS GIVEN ===
-Write from the brief alone. Keep it universal but concrete. NEVER invent fake personal details \u2014 no invented names, streets, dates, or events pretending to be the user's.`}
+- Give each section a header on its own line that names the section AND how it is performed: who sings, what plays, how loud. Vary them. Do not open on "soft" or "intimate" unless the melody plan opens quietly.
+- Parentheses are HEARD: sung answers and backing lines, or a short scene sound. Use them where a singer would answer or the room would react.
+- Energy rises and falls the way this room does, never one fixed shape.
 
 ${approach}${guidance ? `
 
@@ -21345,14 +22158,13 @@ One more thing from the last attempt: ${guidance}` : ""}
 
 Vocal: ${voiceLine(vocals)}.${languageLine}
 
-=== ACCENT & DIALECT (applies to every genre \u2014 overrides any "plain English", "standard English", or "never an accent" note above) ===
-This genre and its home region have a NATIVE singing accent, and this song must have it \u2014 there is no such thing as an accent-free voice, and a default American or "neutral" accent is the wrong choice and the flattest failure. In the SUNO Prompt, name the lead vocal's native accent: the accent of the people this genre comes from (for example \u2014 a Jamaican voice for reggae, a Nigerian or Ghanaian voice for Afrobeats, a Dominican voice for bachata, a Puerto Rican voice for reggaet\xF3n, a Mexican voice for mariachi and regional Mexicano, a Lisbon-Portuguese voice for fado, an Algerian-inflected voice for ra\xEF, an Antillean-Creole voice for zouk, a Southern voice for country and blues). If the notes above say "plain English", "standard English", or "never an accent", that meant ONE narrow thing \u2014 do not fake an accent by misspelling words \u2014 and it is overridden here for the sung accent: the accent lives in the VOICE (a production direction), never in re-spelled lyrics.
-The written words use the tradition's own natural idiom and cadence, not American defaults ("y'all", "gonna ride out", US slang the genre would not use). The writer still NEVER invents phonetic dialect / patois / pidgin spellings in the lyric; only the user's own dialect, if they wrote it, appears in the written words.
+=== ACCENT & DIALECT (overrides any "plain English" or "never an accent" note above) ===
+In the SUNO Prompt, name the lead vocal's native accent: the accent of the people and region this genre comes from, never a default American or "neutral" one. The accent lives in the VOICE only. Never re-spell words to fake it, and never invent dialect, patois or pidgin in the lyric; only the user's own dialect, if they wrote it, may appear. Use the tradition's own natural idiom, not American slang the genre would not use.
 
 Return exactly this format:
 Title: ${hookLocked ? hook : "<your final hook>"}
 ### SUNO Prompt
-One 40-70 word production prompt for this exact song. Ground it in this room's sound (never name real artists \u2014 describe the sound instead)${instrumentation ? `, and FEATURE the writer's chosen instruments: ${instrumentation}` : ""}: ${card.rendering}
+One 40-60 word production prompt for this exact song: tempo, groove, instruments, vocal, and how the melody moves. Ground it in this room's sound (never name real artists \u2014 describe the sound instead)${instrumentation ? `, and FEATURE the writer's chosen instruments: ${instrumentation}` : ""}: ${card.rendering}
 ### Lyrics
 The song, with section tags in brackets.
 
@@ -21403,6 +22215,9 @@ var GUIDANCE = {
   format: "keep the exact Title / SUNO Prompt / Lyrics format with bracketed section tags",
   "leaked-labels": "the lyrics must contain only the song itself \u2014 no notes, no labels, no planning talk",
   "banned-phrases": "some lines were stock phrases that belong to no one's story \u2014 say the specific true thing instead",
+  "stock-ideas": "several lines used worn-out song ideas (storms, angels, tears like rain, time slipping away, broken hearts) \u2014 replace each with something that really happened in the story",
+  "story-names": "sing at least one of the names or places from the story",
+  "section-contrast": "verse and chorus lines were the same length \u2014 make the chorus lines clearly shorter or longer than the verse lines, as the melody plan says",
   "central-image": "keep coming back to the one real thing at the center of this song \u2014 put it in the listener's hands",
   "artist-names-in-suno": "describe the sound in the production prompt without naming any real artist",
   "adlibs-present": "add the room's adlibs in parentheses where a singer would answer or echo \u2014 this song sounds bare without them",
@@ -21414,9 +22229,21 @@ var GUIDANCE = {
 };
 function guidanceFor(reports) {
   const failed = /* @__PURE__ */ new Set();
-  for (const r of reports) for (const c of r.checks) if (!c.ok && c.severity === "fail") failed.add(c.id);
+  for (const r of reports) for (const c of r.checks) if (!c.ok && (c.severity === "fail" || c.retry)) failed.add(c.id);
   const lines = [...failed].map((id) => GUIDANCE[id]).filter(Boolean);
   return lines.join("; ");
+}
+var RAP = /\b(rap|drill|afro-?trap)\b/;
+var RAP_PACKS = ["hiphop", "latintrap", "rapfr", "slam"];
+var SACRED = /\b(gospel|worship|praise|hymn\w*|spirituals?)\b/;
+var ONE_TUNE = /\b(aab|strophic)\b/;
+function roomTraits(pack, card) {
+  const name = fold(`${pack.name} ${pack.id} ${card.name}`);
+  return {
+    rap: RAP.test(name) || RAP_PACKS.includes(pack.id),
+    sacred: SACRED.test(name),
+    oneTune: ["blues", "fado"].includes(pack.id) || ONE_TUNE.test(fold(card.writingDials.join(" ")))
+  };
 }
 async function planSong(curriculum, inputs, generate, stage) {
   const pack = resolveGenre(curriculum, inputs.genre);
@@ -21438,8 +22265,9 @@ async function planSong(curriculum, inputs, generate, stage) {
   let imageFeedback = "";
   for (let attempt = 0; attempt < 3; attempt++) {
     brief = validateBrief(await planJson(generate, briefPrompt(story, card, inputs, imageFeedback)), card, landing);
-    if (isConcreteImage(brief.centralImage, curriculum.abstractionWords)) break;
-    imageFeedback = `Your last central image "${brief.centralImage}" was too abstract \u2014 it named a mood, not a thing. Give ONE real object or place you could photograph (a jacket, a kitchen table, a bus stop, a scar), never a weather/light/feeling word.`;
+    const concrete = isConcreteImage(brief.centralImage, curriculum.abstractionWords, story);
+    if (concrete && (attempt === 2 || imageIsFromStory(brief.centralImage, story, inputs.language))) break;
+    imageFeedback = concrete ? `Your last central image "${brief.centralImage}" is not in the story. Choose a real object or place the story actually mentions, in the story's own words.` : `Your last central image "${brief.centralImage}" was too abstract \u2014 it named a mood, not a thing. Give ONE real object or place you could photograph ${story ? "from the story" : "with a use and a wear mark"}, never a weather/light/feeling word or a stock picture (too abstract to hold).`;
     if (attempt === 2) {
       throw new EngineFailure(["could not anchor the song to a concrete image"]);
     }
@@ -21450,10 +22278,11 @@ async function planSong(curriculum, inputs, generate, stage) {
   }
   stage("Writing hooks...");
   const hooksRaw = await planJson(generate, hooksPrompt(story, brief, card, inputs));
-  const hooks = (Array.isArray(hooksRaw) ? hooksRaw : []).map((h) => String(h || "").trim()).filter((h) => h.length > 0 && h.length < 60);
+  const hooks = (Array.isArray(hooksRaw) ? hooksRaw : []).map((h) => String(h || "").trim()).filter((h) => h.length > 0 && h.length < 60 && !bannedPhrasesIn(h, curriculum.bannedPhrases, story).length);
   if (hooks.length < 5) throw new EngineFailure(["hook step returned too few candidates"]);
-  const tokens = storyTokens(`${story} ${inputs.theme || ""}`);
-  const rankedHooks = hooks.map((h, i) => ({ h, score: scoreHook(h, tokens), i })).sort((a, b) => b.score - a.score || a.i - b.i).map((x) => x.h);
+  const tokens = storyTokens(story);
+  const taken = new Set(cleanList(inputs.recentTitles).map((t) => foldedWords(t).join(" ")));
+  const rankedHooks = hooks.filter((h) => !taken.has(foldedWords(h).join(" "))).map((h, i) => ({ h, score: scoreHook(h, tokens), i })).sort((a, b) => b.score - a.score || a.i - b.i).map((x) => x.h);
   return { pack, card, landing, landingNote, brief, story, rankedHooks };
 }
 async function runTitleIdeas(curriculum, inputs, generate) {
@@ -21468,50 +22297,79 @@ async function runEngine(curriculum, inputs, generate, stage = () => {
   const userTitle = String(inputs.title || "").trim();
   const hookLocked = userTitle.length > 0;
   const hook = userTitle.slice(0, 80) || plan.rankedHooks[0];
-  stage("Planning sections...");
-  const sections = validateSections(await planJson(generate, sectionsPrompt(brief, hook, card)));
+  const traits = roomTraits(pack, card);
+  const melody = planMelody({
+    seed: String(inputs.seed || `${Date.now()}-${Math.random()}`),
+    wordDensity: brief.spec.wordDensity,
+    rap: traits.rap,
+    mood: `${brief.coreEmotion} ${brief.purpose} ${inputs.theme || ""}`,
+    palette: card.builder?.instruments,
+    instrumentsLocked: !!inputs.instrumentation,
+    recent: cleanList(inputs.recentMelodies)
+  });
+  stage("Planning the melody and sections...");
+  const sections = validateSections(await planJson(generate, sectionsPrompt(brief, hook, card, melody, traits.rap)));
+  const check = (draft) => runChecks(draft, {
+    story,
+    card,
+    spec: brief.spec,
+    hook,
+    centralImage: brief.centralImage,
+    bannedPhrases: curriculum.bannedPhrases,
+    validTags: curriculum.validTags,
+    minAdlibs: card.performance.minAdlibs,
+    hookLocked,
+    language: inputs.language,
+    sacred: traits.sacred,
+    expectContrast: !traits.oneTune
+  });
+  const failing = (r) => r.checks.filter((c) => !c.ok && c.severity === "fail").map((c) => c.id);
+  const soft = (r) => r.checks.filter((c) => !c.ok && c.severity === "warn" && c.retry).length;
   const writeOne = async (variant, guidance) => {
     const raw = await generate(
-      writerPrompt({ core: curriculum.core, pack, card, brief, hook, sections, story, vocals: inputs.vocals, variant, guidance, bannedPhrases: curriculum.bannedPhrases, hookLocked, instrumentation: inputs.instrumentation, language: inputs.language }),
+      writerPrompt({ core: curriculum.core, pack, card, brief, hook, sections, story, vocals: inputs.vocals, variant, guidance, bannedPhrases: curriculum.bannedPhrases, hookLocked, instrumentation: inputs.instrumentation, language: inputs.language, melody, rap: traits.rap }),
       "write"
     ).catch(() => "");
     if (!raw || raw.includes("GENERATION_DECLINED")) return null;
-    const draft = hookLocked ? raw : adoptChorusHookAsTitle(raw);
-    return {
-      draft,
-      report: runChecks(draft, {
-        story,
-        card,
-        spec: brief.spec,
-        hook,
-        centralImage: brief.centralImage,
-        bannedPhrases: curriculum.bannedPhrases,
-        validTags: curriculum.validTags,
-        minAdlibs: card.performance.minAdlibs,
-        hookLocked
-      })
-    };
+    const clean = dropWorkingNotes(raw);
+    const titled = hookLocked ? clean : adoptChorusHookAsTitle(clean);
+    const draft = addMelodyToSound(titled, melody, { rap: traits.rap });
+    return { draft, report: check(draft), swapped: 0 };
+  };
+  const EDITABLE = /* @__PURE__ */ new Set(["stock-ideas", "banned-phrases"]);
+  const edit = async (attempt) => {
+    if (failing(attempt.report).some((id) => !EDITABLE.has(id))) return attempt;
+    stage("Replacing any line that could be about anyone...");
+    const { draft, swapped } = await editGenericLines(attempt.draft, {
+      story,
+      about: `${brief.coreEmotion}. ${brief.purpose}. ${inputs.theme || ""}`,
+      language: inputs.language,
+      bannedPhrases: curriculum.bannedPhrases,
+      sacred: traits.sacred,
+      generate: (prompt) => generate(prompt, "edit")
+    });
+    if (!swapped.length) return attempt;
+    const report = check(draft);
+    const better = report.failCount <= attempt.report.failCount && soft(report) <= soft(attempt.report);
+    return better ? { draft, report, swapped: swapped.length } : attempt;
   };
   const variants = ["straight", "hook-first", "hook-first"];
   const attempted = [];
   let winner = null;
-  let draftsTried = 0;
   for (let i = 0; i < variants.length; i++) {
     stage(i === 0 ? "Writing your song..." : "Not quite \u2014 refining the performance...");
-    const guidance = i === 0 ? void 0 : guidanceFor(attempted.filter(Boolean).map((a) => a.report)) || void 0;
-    const attempt = await writeOne(variants[i], guidance);
-    attempted.push(attempt);
-    if (attempt) {
-      draftsTried += 1;
-      if (attempt.report.failCount === 0) {
-        winner = attempt;
-        break;
-      }
+    const guidance = guidanceFor(attempted.map((a) => a.report)) || void 0;
+    const written = await writeOne(variants[i], guidance);
+    if (written) {
+      const attempt = await edit(written);
+      attempted.push(attempt);
+      if (attempt.report.failCount === 0 && (!winner || soft(attempt.report) < soft(winner.report))) winner = attempt;
     }
+    if (winner && (soft(winner.report) === 0 || i >= 1)) break;
   }
+  const draftsTried = attempted.length;
   if (!winner) {
-    const reports = attempted.filter(Boolean);
-    const reasons = [...new Set(reports.flatMap((a) => a.report.checks.filter((c) => !c.ok && c.severity === "fail").map((c) => c.id)))];
+    const reasons = [...new Set(attempted.flatMap((a) => failing(a.report)))];
     throw new EngineFailure(reasons.length ? reasons : ["the writer declined the request"]);
   }
   const winnerTitle = (winner.draft.match(/^\s*title\s*:\s*(.+)$/im)?.[1] || hook).trim();
@@ -21525,7 +22383,9 @@ async function runEngine(curriculum, inputs, generate, stage = () => {
       hook: winnerTitle,
       brief,
       draftsTried,
-      winnerWarnings: winner.report.warnCount
+      winnerWarnings: winner.report.warnCount,
+      melody: melody.signature,
+      linesSwapped: winner.swapped
     }
   };
 }
@@ -21550,9 +22410,9 @@ function resolveAllowedOrigin(origin) {
 }
 function applyCors(req, res) {
   res.setHeader("Vary", "Origin");
-  const allowed = resolveAllowedOrigin(req.headers.origin);
-  if (allowed) {
-    res.setHeader("Access-Control-Allow-Origin", allowed);
+  const allowed2 = resolveAllowedOrigin(req.headers.origin);
+  if (allowed2) {
+    res.setHeader("Access-Control-Allow-Origin", allowed2);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
@@ -21656,7 +22516,7 @@ function getOpenAIApiKey() {
   return key;
 }
 function getTextModel() {
-  return process.env.GEMINI_TEXT_MODEL || "gemini-2.5-flash";
+  return process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash-lite";
 }
 function getGeminiApiKey() {
   const key = process.env.GEMINI_API_KEY;
@@ -21664,10 +22524,10 @@ function getGeminiApiKey() {
   return key;
 }
 function getGeminiImageModel() {
-  return process.env.GEMINI_IMAGE_MODEL || "gemini-3-pro-image-preview";
+  return process.env.GEMINI_IMAGE_MODEL || "gemini-3-pro-image";
 }
 function getGeminiVisionModel() {
-  return process.env.GEMINI_VISION_MODEL || "gemini-2.5-flash";
+  return process.env.GEMINI_VISION_MODEL || "gemini-3.5-flash-lite";
 }
 function getAnthropicApiKey() {
   const key = process.env.ANTHROPIC_API_KEY;
@@ -21675,16 +22535,13 @@ function getAnthropicApiKey() {
   return key;
 }
 function getClaudeModel() {
-  return process.env.CLAUDE_TEXT_MODEL || "claude-sonnet-4-20250514";
+  return process.env.CLAUDE_TEXT_MODEL || "claude-sonnet-5-6";
 }
 function getDraftLLM() {
   const val = (process.env.SONG_DRAFT_LLM || "openai").toLowerCase();
   if (val === "openai") return "openai";
   if (val === "claude") return "claude";
   return "gemini";
-}
-function getOpenAIModel() {
-  return process.env.OPENAI_TEXT_MODEL || "gpt-4.1";
 }
 function getSongwriterSystemPrompt(register) {
   const base = "You are a world-class professional songwriter with deep knowledge of genre conventions, cultural authenticity, and lyrical craft across every musical tradition. Write vivid, emotionally resonant lyrics with strong narrative continuity. Follow all formatting, structural, and meta-tag instructions exactly. Never sanitize, moralize, or soften the emotional truth of a genre.";
@@ -21694,36 +22551,17 @@ function getSongwriterSystemPrompt(register) {
   return base;
 }
 async function openaiGenerate(prompt, register) {
-  const client = new OpenAI({ apiKey: getOpenAIApiKey() });
-  const response = await client.chat.completions.create({
-    model: getOpenAIModel(),
-    max_tokens: 4096,
-    temperature: 0.8,
-    // creative but coherent; 1.0 produced rhyme-forced word salad
-    messages: [
-      {
-        role: "system",
-        content: getSongwriterSystemPrompt(register)
-      },
-      { role: "user", content: prompt }
-    ]
-  });
-  const text = response.choices?.[0]?.message?.content?.trim() || "";
-  if (!text) {
-    throw Object.assign(new Error("OpenAI text generation returned no text."), {
-      status: 502,
-      code: "openai_no_text"
-    });
-  }
-  return text;
+  return askOpenAI(new OpenAI({ apiKey: getOpenAIApiKey() }), writerModel(), "write", [
+    { role: "system", content: getSongwriterSystemPrompt(register) },
+    { role: "user", content: prompt }
+  ]);
 }
 async function claudeGenerate(prompt, register) {
   const client = new Anthropic({ apiKey: getAnthropicApiKey() });
   const response = await client.messages.create({
     model: getClaudeModel(),
-    max_tokens: 4096,
-    temperature: 0.8,
-    // creative but coherent; 1.0 produced rhyme-forced word salad
+    max_tokens: 16e3,
+    // current Claude models think first, and that counts toward the limit
     system: getSongwriterSystemPrompt(register),
     messages: [{ role: "user", content: prompt }]
   });
@@ -21746,11 +22584,11 @@ async function generateDraft(prompt, register) {
     )
   ]);
   if (llm === "openai") {
-    chain.push({ name: "OpenAI", fn: () => withTimeout(() => openaiGenerate(prompt, register), "OpenAI") });
+    chain.push({ name: "OpenAI", fn: () => withTimeout(() => openaiGenerate(prompt, register), "OpenAI", DRAFT_TIME_LIMIT_MS) });
     chain.push({ name: "Claude", fn: () => withTimeout(() => claudeGenerate(prompt, register), "Claude") });
   } else if (llm === "claude") {
     chain.push({ name: "Claude", fn: () => withTimeout(() => claudeGenerate(prompt, register), "Claude") });
-    chain.push({ name: "OpenAI", fn: () => withTimeout(() => openaiGenerate(prompt, register), "OpenAI") });
+    chain.push({ name: "OpenAI", fn: () => withTimeout(() => openaiGenerate(prompt, register), "OpenAI", DRAFT_TIME_LIMIT_MS) });
   }
   chain.push({ name: "Gemini", fn: () => openAIResponses(prompt) });
   for (const { name, fn } of chain) {
@@ -21925,29 +22763,16 @@ async function refundCreditsForRequest(email, key, reason) {
     console.error("[AI API] credit refund failed", { message: e?.message, key });
   }
 }
-async function openAIResponses(prompt, model) {
+async function openAIResponses(prompt) {
   const useOpenAI = getDraftLLM() === "openai";
   if (useOpenAI) {
     try {
-      const client = new OpenAI({ apiKey: getOpenAIApiKey() });
-      const response = await client.chat.completions.create({
-        model: model || getOpenAIModel(),
-        max_tokens: 4096,
-        messages: [{ role: "user", content: prompt }]
-      });
-      const text = response.choices?.[0]?.message?.content?.trim() || "";
-      if (!text) {
-        throw Object.assign(new Error("OpenAI text generation returned no text."), {
-          status: 502,
-          code: "openai_no_text"
-        });
-      }
-      return text;
+      return await askOpenAI(new OpenAI({ apiKey: getOpenAIApiKey() }), writerModel(), "helper", [{ role: "user", content: prompt }]);
     } catch (error) {
       console.error("OpenAI mechanical pass failed, falling back to Gemini:", error?.message);
     }
   }
-  const geminiModel = model || getTextModel();
+  const geminiModel = getTextModel();
   const apiKey = getRequestGeminiTextApiKey();
   const ai = new GoogleGenAI({ apiKey });
   try {
@@ -22301,19 +23126,40 @@ assistant:
   return { text: finalText };
 }
 var PERFORMANCE_TAGS_INSTRUCTION = `The lyrics MUST be performance-ready, not a bare sheet:
-- Beyond section headers, place real Suno performance tags in [square brackets] on their OWN line where the music changes \u2014 e.g. [Build] before a chorus, [Harmonies] on the hook, [Belting] or [Falsetto] at a peak, [Vocal Run], [Call and Response], [Soft], [Sax Solo], [Guitar Solo], [Big Finish], [Vamp] at the end. Match the tags to the genre and the emotional arc; heavier toward the choruses and the outro, lighter in an intimate verse.
-- Weave several adlibs in (parentheses) where a real singer would answer, echo, or breathe \u2014 inline at line ends or on short lines under them. Adlibs are sounds/short responses, never slang the writer didn't give you.
+- Beyond section headers, place real Suno performance tags in [square brackets] on their OWN line where the music changes: how it is sung (belted, falsetto, spoken, harmonies, call and response), what the band does (build, drop, a named instrument solo, vamp, big finish). Choose the ones THIS genre and THIS moment need, and do not open every song the same way.
+- Weave several adlibs in (parentheses) where a real singer would answer, echo, or breathe \u2014 inline at line ends or on short lines under them. Adlibs are sounds/short responses, never slang the writer didn't give you. Do not just echo the last word of every line.
 - Use ONLY real Suno tags. NEVER invent key:value tags like [Energy: High] or [Vocals: Confident] \u2014 the renderer ignores them.
 - In the SUNO production prompt, describe the sound; NEVER name real artists ("similar to X", "like Y").`;
-function buildInterimSongPrompt(inputs) {
+var TRUE_LINES_INSTRUCTION = `Every line should be one a stranger could not have sung about their own life. Use real people, places, objects, actions and spoken words over feeling-words. Stay away from worn-out song ideas in any wording: storms and lighthouses, broken hearts, angels watching, tears like rain, time slipping away, guiding lights, learning to fly, fading memories, whispers and echoes, holding on forever.`;
+function shortList(value) {
+  return (Array.isArray(value) ? value : []).map((x) => String(x || "").replace(/[\r\n]+/g, " ").trim().slice(0, 120)).filter(Boolean).slice(0, 8);
+}
+var isRap = (style) => /\b(rap|hip-?hop|drill|trap(?!.?soul)|slam)\b/i.test(style);
+var isSacred = (style) => /\b(gospel|worship|praise|hymn|christian)\b/i.test(style);
+var styleOf = (inputs) => `${inputs?.genre || ""} ${inputs?.subGenre || ""}`;
+function melodyFor(inputs, seed = `${Date.now()}-${Math.random()}`) {
+  const rap = isRap(styleOf(inputs));
+  return {
+    rap,
+    plan: planMelody({
+      seed,
+      rap,
+      wordDensity: rap ? "high" : "moderate",
+      mood: `${inputs?.theme || ""} ${inputs?.purpose || ""} ${inputs?.emotion || ""}`,
+      instrumentsLocked: !!inputs?.instrumentation,
+      recent: shortList(inputs?.recentMelodies)
+    })
+  };
+}
+var SONG_SHAPE_INSTRUCTION = "Build the chorus on ONE short hook, seven words or fewer, that says the heart of this story. It is also the title. Sing it word-for-word at least twice in every chorus, and leave room around it. The other chorus lines add to the hook instead of repeating it again. Keep the rhyme pattern below in every verse: when a true line will not rhyme, reword it, never drop the rhyme. Lines that share a tune are about the same length. Every line must make sense next to the line before it. Return only what is sung or performed: no rhyme lists, syllable counts or other notes.";
+var fullLength = (rap) => `Write a complete song of about three minutes, with every section written out in full: ${rap ? "two verses of 14 to 16 lines each" : "two verses of 8 lines each"}, a chorus of 4 to 6 sung lines that comes around three times, and a bridge of 4 lines. Adlibs in (parentheses) do not count as lines. Fill the verses by staying in the story's moments longer (what someone did, said, saw or held, one step at a time), never with filler or repeated facts.`;
+function buildInterimSongPrompt(inputs, melody = melodyFor(inputs)) {
   const genre = String(inputs?.genre || "Pop").trim();
   const story = String(inputs?.creativeDirection || inputs?.additionalInfo || "").trim();
-  const vocals = String(inputs?.vocals || "Female Solo").trim();
   const language = String(inputs?.language || "English").trim();
   const languageLine = /^english$/i.test(language) ? "" : `
 Write ALL lyrics in ${language} \u2014 natural, native phrasing, never translated-sounding. Bracket [tags] and the SUNO production prompt stay in ENGLISH; sung words in (parentheses) follow the lyrics' language. The Title is in ${language}.
 `;
-  const voice = /female/i.test(vocals) ? "female vocal" : /male/i.test(vocals) ? "male vocal" : "duet vocals";
   const picks = [
     inputs?.subGenre && `Style: ${String(inputs.subGenre).trim()}`,
     inputs?.theme && `Theme: ${String(inputs.theme).trim()}`,
@@ -22322,19 +23168,29 @@ Write ALL lyrics in ${language} \u2014 natural, native phrasing, never translate
     inputs?.instrumentation && `Featured instruments: ${String(inputs.instrumentation).trim()}`,
     inputs?.title && `Title (use exactly this): ${String(inputs.title).trim()}`
   ].filter(Boolean).join("\n");
+  const titles = shortList(inputs?.recentTitles);
   return `Write a ${genre} song${story ? ` about the following:
 
 ${story}
 
-` : ". "}${picks ? `
+This story is the only source of facts. Use its names, places and small details across the whole song, and never invent others.
+
+` : ". No personal story was given, so never invent names, dates or places pretending to be the writer's. "}${picks ? `
 The writer chose:
 ${picks}
 
-` : ""}It should have a ${voice} and section tags like [Verse] [Chorus] [Bridge].
+` : ""}It should have a ${voiceLine(inputs?.vocals)} and section tags like [Verse] [Chorus] [Bridge]. The verses tell the story and are at least as long as the chorus; verse two says something new, and by the end something has changed.
+${fullLength(melody.rap)}
+${SONG_SHAPE_INSTRUCTION}
+${TRUE_LINES_INSTRUCTION}${titles.length && !inputs?.title ? `
+This writer already has songs called: ${titles.join("; ")}. Make this title and hook clearly different.` : ""}
 ${languageLine}
+The melody for this song (write words that fit it):
+${melodyForWriter(melody.plan, { rap: melody.rap })}
+
 ${PERFORMANCE_TAGS_INSTRUCTION}
 
-Also write a 40-70 word Suno production prompt describing how the track should sound.
+Also write a 40-60 word Suno production prompt describing how the track should sound: tempo, groove, instruments, vocal, and how the melody moves.
 
 Return exactly this format:
 Title: ...
@@ -22345,16 +23201,40 @@ Title: ...
 
 This is creative fiction for a music app. If you cannot write it, return ONLY the line "GENERATION_DECLINED".`;
 }
+async function finishLines(draft, inputs, story, keep = []) {
+  try {
+    const result = await polishSong(draft, {
+      story,
+      about: [inputs?.theme, inputs?.purpose].filter(Boolean).join(", "),
+      language: inputs?.language,
+      bannedPhrases: CURRICULUM.bannedPhrases,
+      sacred: isSacred(styleOf(inputs)),
+      keep,
+      generate: (prompt) => engineGenerate(prompt, "edit")
+    });
+    return { text: result.draft, swapped: result.swapped.length };
+  } catch (error) {
+    console.warn("Line editor skipped:", error?.message);
+    return { text: draft, swapped: 0 };
+  }
+}
+async function finishInterimSong(draft, inputs, melody) {
+  const { text, swapped } = await finishLines(dropWorkingNotes(draft), inputs, engineStory(inputs));
+  return {
+    text: addMelodyToSound(text, melody.plan, { rap: melody.rap }).trim(),
+    meta: { melody: melody.plan.signature, linesSwapped: swapped }
+  };
+}
 async function generateSongInterim(payload) {
-  const prompt = buildInterimSongPrompt(payload?.inputs);
-  const text = await generateDraft(prompt);
+  const melody = melodyFor(payload?.inputs);
+  const text = await generateDraft(buildInterimSongPrompt(payload?.inputs, melody));
   if (isCreativeRefusal(text)) {
     throw Object.assign(
       new Error("Song generation failed \u2014 try adjusting the story and generate again."),
       { status: 422, code: "creative_refusal" }
     );
   }
-  return { text };
+  return finishInterimSong(text, payload?.inputs, melody);
 }
 async function streamSongInterim(payload, res) {
   res.writeHead(200, {
@@ -22369,18 +23249,13 @@ async function streamSongInterim(payload, res) {
     res.flush?.();
   };
   try {
-    const prompt = buildInterimSongPrompt(payload?.inputs);
+    const melody = melodyFor(payload?.inputs);
+    const prompt = buildInterimSongPrompt(payload?.inputs, melody);
     send({ type: "stage", label: "Writing your song\u2026" });
     let draft = "";
     try {
       const client = new OpenAI({ apiKey: getOpenAIApiKey() });
-      const stream = await client.chat.completions.create({
-        model: getOpenAIModel(),
-        max_tokens: 4096,
-        temperature: 0.8,
-        stream: true,
-        messages: [{ role: "user", content: prompt }]
-      });
+      const stream = await streamOpenAI(client, writerModel(), "write", [{ role: "user", content: prompt }]);
       let pending = "";
       let last = Date.now();
       for await (const chunk of stream) {
@@ -22395,14 +23270,17 @@ async function streamSongInterim(payload, res) {
         }
       }
       if (pending) send({ type: "d", t: pending });
-    } catch {
+    } catch (err) {
+      console.error("Streamed draft failed, trying the backup writers:", err?.message);
       draft = "";
     }
     if (!draft.trim() || isCreativeRefusal(draft)) {
       draft = await generateDraft(prompt);
       send({ type: "d", t: draft });
     }
-    send({ type: "done", text: draft });
+    send({ type: "stage", label: "Replacing any line that could be about anyone\u2026" });
+    const finished = await finishInterimSong(draft, payload?.inputs, melody);
+    send({ type: "done", text: finished.text, meta: finished.meta });
     res.end();
     return { ok: true };
   } catch (error) {
@@ -22411,9 +23289,17 @@ async function streamSongInterim(payload, res) {
     return { ok: false };
   }
 }
+var lyricLinesOf = (song) => parseDraft(song).lyricLines;
 async function editSongInterim(payload) {
-  const { originalSong, editInstruction } = payload || {};
+  if (payload?.mode === "music") return newMusicForSong(payload);
+  const { originalSong, editInstruction, inputs } = payload || {};
+  const original = String(originalSong || "").trim();
+  const instruction = String(editInstruction || "").trim();
+  const story = engineStory(inputs);
+  const style = [inputs?.genre, inputs?.subGenre].map((v) => String(v || "").trim()).filter(Boolean).join(" / ");
+  const lang = String(inputs?.language || "").trim();
   const prompt = `Revise this song per the instruction. Instruction is highest priority.
+Change only what the instruction asks for. Every line it does not touch stays word-for-word.
 Return only the full song in this exact format:
 Title: ...
 ### SUNO Prompt
@@ -22421,18 +23307,90 @@ Title: ...
 ### Lyrics
 ...
 
+INSTRUCTION: ${instruction}
+${story ? `
+THE STORY BEHIND THE SONG (the only source of facts for any new line):
+${story}
+` : ""}${style ? `
+STYLE: ${style}
+` : ""}${lang ? `
+LANGUAGE OF NEW LINES: ${lang}, unless the instruction asks for another. Bracket [tags] and the SUNO production prompt stay in ENGLISH.
+` : ""}
+For any NEW line: ${TRUE_LINES_INSTRUCTION}
+
 ${PERFORMANCE_TAGS_INSTRUCTION}
 (If the song came in with only section labels and no performance tags/adlibs, ADD them as part of this revision.)
 
-INSTRUCTION: ${String(editInstruction || "").trim()}
-
 SONG:
-${String(originalSong || "").trim()}`;
+${original}`;
   const text = await generateDraft(prompt);
   if (isCreativeRefusal(text)) {
     throw Object.assign(new Error("Revision failed \u2014 try rephrasing the instruction."), { status: 422, code: "creative_refusal" });
   }
-  return { text };
+  const known = [story, instruction, lyricLinesOf(original).join("\n")].filter(Boolean).join("\n\n");
+  const finished = await finishLines(text, inputs, known, lyricLinesOf(original));
+  return { text: finished.text };
+}
+async function newMusicForSong(payload) {
+  const { originalSong, inputs } = payload || {};
+  const original = String(originalSong || "").replace(/\r\n/g, "\n").trim();
+  const parsed = parseDraft(original);
+  if (!parsed.lyricLines.length) {
+    throw Object.assign(new Error("There are no lyrics to write new music for."), { status: 422, code: "empty_song" });
+  }
+  const feel = String(payload?.feel || "").trim().slice(0, 120);
+  const { plan, rap } = melodyFor(inputs);
+  const isTag = (line) => /^\s*\[[^\]]+\]\s*$/.test(line);
+  const lyricsAt = original.search(/^###\s*lyrics\s*$/im);
+  const body = lyricsAt === -1 ? original : original.slice(lyricsAt).split("\n").slice(1).join("\n");
+  const headers = body.split("\n").filter(isTag).map((l) => l.trim());
+  const style = [inputs?.genre, inputs?.subGenre].map((v) => String(v || "").trim()).filter(Boolean).join(" / ");
+  const prompt = `A finished song needs a new musical direction. The words are final and you will not see them changed.
+
+STYLE: ${style || "keep the style of the current sound"}${feel ? `
+THE WRITER WANTS IT: ${feel}` : ""}
+VOCAL: ${voiceLine(inputs?.vocals)}${inputs?.instrumentation ? `
+FEATURED INSTRUMENTS: ${inputs.instrumentation}` : ""}
+CURRENT SOUND (move clearly away from it):
+${parsed.sunoPrompt || "none"}
+
+THE NEW MELODY PLAN:
+${melodyForWriter(plan, { rap })}
+
+THE SONG'S BRACKET HEADERS, IN ORDER:
+${headers.map((h, i) => `${i + 1}. ${h}`).join("\n") || "none"}
+
+THE LYRICS (for feeling only):
+${parsed.lyricLines.join("\n")}
+
+Return ONLY JSON: {"sound":"a 40-60 word music production prompt for the new direction: tempo, groove, instruments, vocal, how the melody moves; no artist names","headers":["the same ${headers.length} headers in the same order, each keeping its section word but with delivery that fits the new direction"]}`;
+  let reply;
+  try {
+    reply = parseFirstJson(await engineGenerate(prompt, "edit"));
+  } catch {
+    reply = null;
+  }
+  const sound = String(reply?.sound || "").replace(/\s+/g, " ").replace(/#+/g, "").trim();
+  if (sound.split(" ").length < 15) {
+    throw Object.assign(new Error("The new music didn't come through. Please try again."), { status: 502, code: "music_direction_failed" });
+  }
+  const section = (h) => (h.toLowerCase().match(/[a-z]+(-[a-z]+)*/) || [""])[0];
+  const fresh = Array.isArray(reply?.headers) ? reply.headers.map((h) => String(h || "").trim()) : [];
+  const usable = fresh.length === headers.length;
+  let at = 0;
+  const newBody = body.split("\n").map((line) => {
+    if (!isTag(line)) return line;
+    const i = at++;
+    return usable && isTag(fresh[i]) && !/[\r\n]/.test(fresh[i]) && section(fresh[i]) === section(headers[i]) ? fresh[i] : line;
+  }).join("\n").trim();
+  const song = `Title: ${parsed.title || "Untitled"}
+
+### SUNO Prompt
+${sound}
+
+### Lyrics
+${newBody}`;
+  return { text: addMelodyToSound(song, plan, { rap }), meta: { melody: plan.signature } };
 }
 function pastedText(payload) {
   return String(payload?.rawText ?? payload?.pastedContent ?? "").trim();
@@ -22443,7 +23401,9 @@ async function structureImportedSongInterim(payload) {
   if (!source) throw Object.assign(new Error("No pasted content received."), { status: 422, code: "empty_import" });
   const style = [String(inputs?.genre || "").trim(), String(inputs?.subGenre || "").trim()].filter(Boolean).join(" / ");
   const lang = String(inputs?.language || "").trim();
-  const prompt = `Structure the pasted lyrics/ideas below into a complete song${style ? ` (${style})` : ""} with section tags like [Verse] [Chorus] [Bridge]. Preserve the writer's own words wherever possible.
+  const prompt = `Structure the pasted lyrics/ideas below into a complete song${style ? ` (${style})` : ""} with section tags like [Verse] [Chorus] [Bridge]. Keep every line the writer wrote exactly as written; only add what is missing.
+
+For any line you add: ${TRUE_LINES_INSTRUCTION}
 
 ${PERFORMANCE_TAGS_INSTRUCTION}
 
@@ -22464,7 +23424,12 @@ ${source}`;
   if (isCreativeRefusal(text)) {
     throw Object.assign(new Error("Import failed \u2014 try cleaning up the pasted text."), { status: 422, code: "creative_refusal" });
   }
-  return { text };
+  return { text: (await finishImport(text, source, inputs)).text };
+}
+async function finishImport(text, source, inputs) {
+  const pasted = source.split(/\r?\n/);
+  const story = [engineStory(inputs), source].filter(Boolean).join("\n\n");
+  return finishLines(text, inputs, story, pasted);
 }
 async function structureImportedSongV3(payload) {
   const source = pastedText(payload);
@@ -22503,8 +23468,9 @@ ${source}`;
   if (isCreativeRefusal(text)) {
     throw Object.assign(new Error("Import failed \u2014 try cleaning up the pasted text."), { status: 422, code: "creative_refusal" });
   }
+  const finished = await finishImport(text, source, inputs);
   return {
-    text,
+    text: finished.text,
     meta: {
       engineVersion: ENGINE_VERSION,
       curriculumHash: CURRICULUM.hash,
@@ -22516,26 +23482,25 @@ ${source}`;
   };
 }
 function engineAllowed(email) {
+  if (String(process.env.SONG_ENGINE_V3_ROLLOUT || "").trim().toLowerCase() === "everyone") return true;
   const list = (process.env.SONG_ENGINE_V3_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
   return list.includes(String(email || "").trim().toLowerCase());
 }
 var engineGenerate = async (prompt, kind) => {
-  if (kind === "plan") {
-    const client = new OpenAI({ apiKey: getOpenAIApiKey() });
-    const response = await client.chat.completions.create({
-      model: ENGINE_MODEL,
-      max_tokens: 2048,
-      temperature: 0.2,
-      // planning wants precision, not creativity
-      messages: [
+  if (kind !== "write") {
+    try {
+      return await askOpenAI(new OpenAI({ apiKey: getOpenAIApiKey() }), ENGINE_MODEL, kind, [
         {
           role: "system",
-          content: "You are a precise song-planning assistant. Return ONLY valid JSON \u2014 no prose, no markdown fences."
+          content: kind === "plan" ? "You are a precise song-planning assistant. Return ONLY valid JSON \u2014 no prose, no markdown fences." : "You are a working lyric editor with a plain-spoken ear. Return ONLY valid JSON \u2014 no prose, no markdown fences."
         },
         { role: "user", content: prompt }
-      ]
-    });
-    return response.choices?.[0]?.message?.content?.trim() || "";
+      ]);
+    } catch (error) {
+      if (error?.code !== "openai_no_text") throw error;
+      console.error(error.message);
+      return "";
+    }
   }
   return generateDraft(prompt);
 };
@@ -22555,7 +23520,9 @@ function engineInputs(payload) {
     audience: opt(inputs.audience),
     title: opt(inputs.title),
     instrumentation: opt(inputs.instrumentation),
-    language: opt(inputs.language)
+    language: opt(inputs.language),
+    recentMelodies: shortList(inputs.recentMelodies),
+    recentTitles: shortList(inputs.recentTitles)
   };
 }
 async function suggestTitles(payload, email) {
@@ -22569,15 +23536,18 @@ async function suggestTitles(payload, email) {
     inputs.purpose && `What the song should do: ${inputs.purpose}`,
     inputs.audience && `Who it speaks to: ${inputs.audience}`
   ].filter(Boolean).join("\n");
-  const prompt = `Suggest 5 song title ideas for a ${inputs.genre || "Pop"} song. Short (2-6 words), emotionally loaded, singable. ${inputs.story ? "Build them from the story's actual details." : "Build them from the choices; never invent fake personal details."}
+  const prompt = `Suggest 12 song title ideas for a ${inputs.genre || "Pop"} song. Short (2-6 words), emotionally loaded, singable. Make them different kinds: things a person would say out loud, an instruction, a name or place, an action, an ordinary phrase flipped. Avoid the words love, heart, forever, dream, soul, night and light. ${inputs.story ? "Build them from what happens, is said or is named in the story. Do not drop a story word into a familiar love-song phrase." : "Build them from the choices; never invent fake personal details."}
 ${picks}
 ${inputs.story ? `THE STORY:
 ${inputs.story}` : ""}
-Return ONLY a JSON array of 5 strings.`;
+Return ONLY a JSON array of 12 strings.`;
   const raw = await engineGenerate(prompt, "plan");
   let titles = [];
   try {
-    titles = parseFirstJson(raw).map((t) => String(t).trim()).filter(Boolean).slice(0, 5);
+    titles = parseFirstJson(raw).map((t) => String(t).trim()).filter(Boolean);
+    const tokens = storyTokens(inputs.story);
+    const taken = new Set((inputs.recentTitles || []).map((t) => t.toLowerCase()));
+    titles = titles.filter((t) => !taken.has(t.toLowerCase())).map((t, i) => ({ t, i, score: scoreHook(t, tokens) })).sort((a, b) => b.score - a.score || a.i - b.i).slice(0, 5).map((x) => x.t);
   } catch {
     titles = [];
   }
@@ -22640,6 +23610,7 @@ async function handler(req, res) {
       engineVersion: ENGINE_VERSION,
       curriculumHash: CURRICULUM.hash,
       model: ENGINE_MODEL,
+      writerModel: writerModel(),
       genres: Object.keys(CURRICULUM.genres),
       rooms,
       genreBuilder: CURRICULUM.genreBuilder ?? {},
@@ -22748,5 +23719,7 @@ async function handler(req, res) {
 export {
   buildInterimSongPrompt,
   config,
-  handler as default
+  handler as default,
+  finishInterimSong,
+  melodyFor
 };

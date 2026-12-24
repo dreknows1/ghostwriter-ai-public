@@ -106,7 +106,8 @@ describe("C1 — gated endpoints reject requests without a valid session bearer"
     expect(res.statusCode).toBe(401);
     expect(res.headers["x-session-invalid"]).toBe("1");
     expect(h.ctorCalls.length).toBe(0);
-  });
+    // The first import of server/ai loads three AI SDKs, which can take over 5s cold.
+  }, 30_000);
 
   it("rejects a syntactically invalid bearer too", async () => {
     const res = makeRes();

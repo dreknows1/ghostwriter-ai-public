@@ -3,6 +3,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AppStep, AppView, SongInputs, UserProfile } from './types';
 import { generateSong, generateAlbumArt, generateSocialPack, translateLyrics, structureImportedSong, suggestTitles } from './services/geminiService';
 import { saveSong } from './services/songService';
+import { answeredStoryQuestions, joinStory, storyQuestions, type StoryQuestion } from './services/storyHelp';
 import { getUserProfile } from './services/userService';
 import { getSession, signOut, signIn, signUp, signInWithOAuthToken, startProviderSignIn } from './services/authService';
 import { getUserCredits, hasEnoughCredits, deductCredits, COSTS, formatCredits } from './services/creditService';
@@ -57,7 +58,7 @@ const ENGLISH_GENRES = [
   'R&B', 'Hip-Hop', 'Gospel', 'Reggae', 'Afrobeats', 'Pop',
   'Country', 'Rock', 'Soul', 'Blues', 'Jazz', 'Folk', 'EDM', 'Metal',
 ];
-import { sanitizeEmail, sanitizeText, sanitizeUnknown } from './lib/sanitizeInput';
+import { LONG_TEXT, sanitizeEmail, sanitizeText, sanitizeUnknown } from './lib/sanitizeInput';
 
 
 const GENERATION_STAGES = [
@@ -96,7 +97,7 @@ type RoomCard = {
 };
 type RoomPacks = Record<string, RoomCard[]>;
 
-type BuilderStepId = 'language' | 'genre' | 'room' | 'theme' | 'purpose' | 'audience' | 'voice' | 'instruments' | 'story';
+type BuilderStepId = 'language' | 'story' | 'genre' | 'room' | 'theme' | 'purpose' | 'audience' | 'voice' | 'instruments' | 'title';
 
 type GenreWorld = { themes: string[]; purposes: string[]; instruments: string[] };
 const LANGUAGE_OPTIONS = ['English', 'Spanish', 'French', 'Portuguese'];
@@ -145,7 +146,7 @@ const roomsForGenre = (packs: RoomPacks | null, genre: string): RoomCard[] => {
 
 /**
  * Song Builder — the guided creation flow. One composition question per screen
- * (genre → room → theme → purpose → audience → voice → story + title), big
+ * (language → story → genre → room → theme → purpose → audience → voice → hook), big
  * tappable chips that auto-advance, every step skippable ("Let Song Ghost
  * decide"), then the app puts the puzzle together into a single SongInputs.
  */
@@ -166,6 +167,7 @@ const SongBuilder: React.FC<{
   const [instruments, setInstruments] = useState<string[]>([]);
   const [title, setTitle] = useState('');
   const [story, setStory] = useState('');
+  const [storyAnswers, setStoryAnswers] = useState<Partial<Record<StoryQuestion['id'], string>>>({});
   // Rooms (sub-genres) from the engine; null until fetched — the room step only exists when the genre has rooms.
   const [roomPacks, setRoomPacks] = useState<RoomPacks | null>(null);
   // Per-genre questionnaire worlds (themes/purposes/instruments) from the curriculum.
@@ -231,14 +233,20 @@ const SongBuilder: React.FC<{
     : (world?.instruments || []);
   const steps: BuilderStepId[] = [
     'language',
+    'story',
     'genre',
     ...(genreRooms.length ? (['room'] as BuilderStepId[]) : []),
     'theme', 'purpose', 'audience', 'voice',
     ...(instrumentOptions.length ? (['instruments'] as BuilderStepId[]) : []),
-    'story',
+    'title',
   ];
   const stepIndex = Math.max(0, steps.indexOf(stepId));
-  const isLastStep = stepId === 'story';
+  const isLastStep = stepId === 'title';
+  const fullStory = joinStory(story, storyAnswers);
+  // Ask about what is missing, but keep a question on screen once it has an answer.
+  const openQuestions = storyQuestions(story);
+  const answeredQuestions = answeredStoryQuestions(storyAnswers, openQuestions);
+  const questions = [...answeredQuestions, ...openQuestions].slice(0, 5);
 
   const goNext = () => { setCustomFor(null); setCustomDraft(''); setStepId(steps[Math.min(steps.length - 1, stepIndex + 1)]); };
   const goBack = () => { setCustomFor(null); setCustomDraft(''); setStepId(steps[Math.max(0, stepIndex - 1)]); };
@@ -264,7 +272,7 @@ const SongBuilder: React.FC<{
     instrumentation: instruments.join(', '),
     // Don't let the default mood fight the user's story — the story is the law.
     emotion: 'Match the creative direction',
-    creativeDirection: story.trim(),
+    creativeDirection: fullStory,
   });
 
   const handleTitleIdeas = async () => {
@@ -272,7 +280,7 @@ const SongBuilder: React.FC<{
     setIsTitleLoading(true);
     try {
       const result = await suggestTitles(
-        { genre, subGenre, theme, purpose, audience, vocals, creativeDirection: story.trim() },
+        { genre, subGenre, theme, purpose, audience, vocals, language, creativeDirection: fullStory },
         email
       );
       // Dedupe defensively (titles are React keys) and cap at 5.
@@ -298,7 +306,8 @@ const SongBuilder: React.FC<{
     audience: { title: 'Who is this song speaking to?', caption: 'The point of view' },
     voice: { title: 'Whose voice sings it?', caption: 'Pick the lead vocal' },
     instruments: { title: 'What should we hear?', caption: `${subGenre || genre} instruments — pick up to 3, or skip` },
-    story: { title: 'Tell us the real story', caption: 'Optional — but this is what makes it YOURS' },
+    story: { title: 'Tell us the real story', caption: 'This is what makes the song yours' },
+    title: { title: 'Pick the hook', caption: 'Choose a title, write your own, or let us decide' },
   };
   const header = headers[stepId];
 
@@ -544,12 +553,59 @@ const SongBuilder: React.FC<{
         <div className="flex flex-col gap-6">
           <textarea
             autoFocus
+            aria-label="Your story"
             value={story}
             onChange={(e) => setStory(e.target.value)}
             rows={6}
-            placeholder="Names, places, moments — the night you met, the song in the car, the thing they said. The more real, the better the song…"
+            placeholder="Tell it like you would tell a friend. Small, ordinary details make the best lines."
             className="w-full bg-slate-800/90 border-2 border-cyan-400/60 rounded-[1.5rem] md:rounded-[2rem] p-6 md:p-8 text-base md:text-lg leading-relaxed text-white placeholder:text-slate-500 focus:border-cyan-400 outline-none resize-none shadow-[0_0_40px_rgba(34,211,238,0.15)]"
           />
+          {questions.length > 0 && (
+            <div className="flex flex-col gap-4">
+              <p className="text-sm text-slate-400">
+                {story.trim() ? 'A little more detail would help. Answer any you like:' : 'Not sure where to start? Answer any of these:'}
+              </p>
+              {questions.map((q) => (
+                <label key={q.id} className="flex flex-col gap-2">
+                  <span className="text-sm font-bold text-slate-200">{q.ask}</span>
+                  <input
+                    value={storyAnswers[q.id] || ''}
+                    onChange={(e) => setStoryAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                    placeholder={q.example}
+                    className="bg-slate-800 border border-slate-600 rounded-xl px-4 py-3 text-base text-white placeholder:text-slate-500 focus:border-cyan-400 outline-none"
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={goNext}
+            className="w-full py-5 rounded-[1.5rem] bg-cyan-500 text-white text-sm font-black uppercase tracking-widest hover:bg-cyan-400 transition-all"
+          >
+            {fullStory ? 'Continue' : 'Continue without a story'}
+          </button>
+        </div>
+      )}
+
+      {stepId === 'title' && (
+        <div className="flex flex-col gap-6">
+          <input
+            aria-label="Your own title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={80}
+            placeholder="Type your own title, or leave this empty"
+            className="w-full bg-slate-800 border border-slate-600 rounded-xl px-5 py-4 text-base text-white placeholder:text-slate-500 focus:border-cyan-400 outline-none"
+          />
+          {!fullStory && (
+            <p className="text-center text-sm text-amber-200">
+              There's no story yet, so this song could be about anyone.{' '}
+              <button type="button" onClick={() => setStepId('story')} className="underline font-bold hover:text-white">
+                Add a story
+              </button>
+            </p>
+          )}
 
           <div className="flex justify-center">
             <button
@@ -561,7 +617,7 @@ const SongBuilder: React.FC<{
               {isTitleLoading && (
                 <span className="inline-block w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" aria-hidden="true" />
               )}
-              {isTitleLoading ? 'Thinking…' : 'Get title ideas'}
+              {isTitleLoading ? 'Thinking…' : 'Get hook ideas from my story'}
             </button>
           </div>
 
@@ -885,7 +941,7 @@ export const App: React.FC = () => {
       const sourceInputs = overrides || inputs;
       // Where to land if generation fails — back to the lane the user came from.
       const returnStep = AppStep.FAST_TRACK;
-      const cleanedInputs = sanitizeUnknown(sourceInputs);
+      const cleanedInputs = sanitizeUnknown(sourceInputs, LONG_TEXT);
 
       // Fetch the profile once, up front: it's the authoritative source for tier and is
       // reused by generateSong below (no extra fetch).
@@ -1086,7 +1142,7 @@ export const App: React.FC = () => {
       if (!session) return;
       if (generationInFlightRef.current) return;
       generationInFlightRef.current = true;
-      const cleanedInputs = sanitizeUnknown(inputs);
+      const cleanedInputs = sanitizeUnknown(inputs, LONG_TEXT);
 
       // Fetch profile up front (authoritative tier + reused below).
       let profile: UserProfile | null = null;

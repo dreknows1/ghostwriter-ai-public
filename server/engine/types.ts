@@ -115,6 +115,8 @@ export type CheckResult = {
   ok: boolean;
   /** "fail" blocks shipping a draft; "warn" only ranks passing drafts */
   severity: "fail" | "warn";
+  /** a warning worth one more write; it never blocks a song that otherwise passes */
+  retry?: boolean;
   detail?: string;
 };
 
