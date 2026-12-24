@@ -33,6 +33,12 @@ function getEventIdFromBody(req: any): string | null {
   return null;
 }
 
+/** Paid-through date of a subscription in ms; undefined lets the grant use ~1 month. */
+function periodEndMs(subscription: Stripe.Subscription | null): number | undefined {
+  const end = Number(subscription?.current_period_end || 0);
+  return end > 0 ? end * 1000 : undefined;
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -99,6 +105,22 @@ export default async function handler(req: any, res: any) {
       const amountCents = session.amount_total || 0;
       const item = metadata.productName || 'Credit Package';
 
+      // pkgId decides which bucket is credited. Without it, purchased credits fall
+      // into the monthly allowance and are wiped at the next reset.
+      const isSubscription = session.mode === 'subscription';
+      const pkgId = metadata.pkgId || (isSubscription && credits === 500 ? 'pro_monthly' : undefined);
+      let planExpiresAt: number | undefined;
+      const subscriptionId = typeof session.subscription === 'string'
+        ? session.subscription
+        : session.subscription?.id;
+      if (isSubscription && subscriptionId) {
+        try {
+          planExpiresAt = periodEndMs(await stripe.subscriptions.retrieve(subscriptionId));
+        } catch (e) {
+          console.error('[Stripe Webhook] subscription lookup failed; using default expiry', e);
+        }
+      }
+
       await client.mutation(applyStripeCheckoutCreditsByEmailRef as any, {
         eventId: event.id,
         sessionId: session.id,
@@ -106,6 +128,8 @@ export default async function handler(req: any, res: any) {
         credits,
         item,
         amountCents,
+        ...(pkgId ? { pkgId } : {}),
+        ...(planExpiresAt ? { planExpiresAt } : {}),
       });
     }
 
@@ -128,6 +152,10 @@ export default async function handler(req: any, res: any) {
       const userEmail = metadata.userEmail || invoice.customer_email;
       const credits = Number(metadata.credits || 0);
 
+      // Subscriptions created before pkgId was recorded are still the 500-credit plan.
+      const pkgId = metadata.pkgId || (credits === 500 ? 'pro_monthly' : undefined);
+      const planExpiresAt = periodEndMs(subscription);
+
       if (userEmail && credits > 0) {
         await client.mutation(applyStripeCheckoutCreditsByEmailRef as any, {
           eventId: event.id,
@@ -136,6 +164,8 @@ export default async function handler(req: any, res: any) {
           credits,
           item: metadata.productName || 'Pro Monthly Plan',
           amountCents: invoice.amount_paid || invoice.amount_due || 0,
+          ...(pkgId ? { pkgId } : {}),
+          ...(planExpiresAt ? { planExpiresAt } : {}),
         });
       }
     }

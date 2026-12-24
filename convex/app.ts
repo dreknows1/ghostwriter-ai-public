@@ -4,6 +4,8 @@ import { CREDITS_PUBLIC, CREDITS_SKOOL, UNLIMITED_CREDITS, CREATE_AVATAR_COST, i
 import {
   computeMonthlyReset,
   computeSpend,
+  classifyGenerationKey,
+  planGenerationRefund,
   planKeyedSpend,
   planAvatarCharge,
   isValidSpendAmount,
@@ -239,10 +241,15 @@ export const upsertUserProfileByEmail = internalMutation({
     const creditsAfter =
       avatarPlan.charge && avatarPlan.decision ? avatarPlan.decision.credits : profile.credits;
 
+    const packCreditsAfter =
+      avatarPlan.charge && avatarPlan.decision ? avatarPlan.decision.packCredits : profile.packCredits ?? 0;
+
     return {
       id: user._id,
       email,
       credits: creditsAfter,
+      pack_credits: packCreditsAfter,
+      credits_total: (creditsAfter ?? 0) + packCreditsAfter,
       avatarCharged: avatarPlan.charge,
       avatarRejected: avatarPlan.reject,
       ...(avatarPlan.reject ? { code: "insufficient_credits" } : {}),
@@ -545,8 +552,8 @@ export const spendCreditsByEmail = internalMutation({
  * Idempotent on `idempotencyKey`: a `spentKeys` row (status "spent") means this
  * generation was already charged — a retried/dropped SSE stream or the
  * stream→classic fallback (two POSTs, one generation) proceeds without
- * double-charging. `charged` distinguishes a first-time deduction from a dedupe
- * so the server refunds on failure only the charge it actually created.
+ * double-charging. A key covers one retry of the SAME paid request and nothing
+ * else (classifyGenerationKey); anything beyond that returns `key_rejected`.
  */
 export const spendCreditsStrictByEmail = internalMutation({
   args: {
@@ -563,7 +570,11 @@ export const spendCreditsStrictByEmail = internalMutation({
     const existingKey = key
       ? await ctx.db.query("spentKeys").withIndex("by_key", (q: any) => q.eq("key", key)).first()
       : null;
-    const keySeen = !!existingKey && existingKey.status === "spent";
+    const keyState = classifyGenerationKey(
+      existingKey,
+      { userId: profile.userId, amount: args.amount, action: args.reason },
+      Date.now()
+    );
 
     const plan = planKeyedSpend(
       {
@@ -575,14 +586,18 @@ export const spendCreditsStrictByEmail = internalMutation({
         tier: profile.tier,
       },
       args.amount,
-      { keySeen, isOwner }
+      { keySeen: keyState === "retry", keyRejected: keyState === "rejected", isOwner }
     );
 
     if (!plan.proceed) {
       return { ok: false, charged: false, reason: plan.reason, available: plan.available, total: plan.available };
     }
     if (!plan.charged) {
-      // Owner or an already-charged key: allow generation, deduct nothing.
+      // Owner or an already-charged key: allow generation, deduct nothing. Count
+      // the retry so the key can't be used again and again.
+      if (!isOwner && existingKey) {
+        await ctx.db.patch(existingKey._id, { attempts: (existingKey.attempts ?? 1) + 1 });
+      }
       return {
         ok: true,
         charged: false,
@@ -606,16 +621,23 @@ export const spendCreditsStrictByEmail = internalMutation({
       createdAt: now,
     });
     if (key) {
+      const charge = {
+        amount: decision.spent,
+        packAmount: Math.max(0, (profile.packCredits || 0) - decision.packCredits),
+        action: args.reason,
+        status: "spent",
+        attempts: 1,
+        failures: 0,
+      };
       if (existingKey) {
         // A previously-refunded key being re-charged (failed attempt retried
         // with the same key) — flip it back to "spent".
-        await ctx.db.patch(existingKey._id, { status: "spent", amount: decision.spent, updatedAt: now });
+        await ctx.db.patch(existingKey._id, { ...charge, updatedAt: now });
       } else {
         await ctx.db.insert("spentKeys", {
           key,
           userId: profile.userId,
-          amount: decision.spent,
-          status: "spent",
+          ...charge,
           createdAt: now,
         });
       }
@@ -632,12 +654,11 @@ export const spendCreditsStrictByEmail = internalMutation({
 });
 
 /**
- * Reverses a keyed generation charge when the generation fails after credits
- * were spent. Idempotent: refunds only a `spentKeys` row currently in "spent"
- * status (flipping it to "refunded"); a redelivery, an unknown key, or an
- * already-refunded key is a safe no-op. The refund lands in the monthly bucket
- * (the spend drew monthly-first), which the next calendar reset re-baselines
- * anyway.
+ * Records a failed generation on a charged key and reverses the charge once every
+ * request it covered has failed (see planGenerationRefund). Call it once per
+ * failed request, whether that request was charged or was a free retry. Refunds
+ * only the caller's own `spentKeys` row in "spent" status (flipping it to
+ * "refunded"); an unknown, foreign or already-refunded key is a safe no-op.
  */
 export const refundGenerationByKey = internalMutation({
   args: { email: v.string(), idempotencyKey: v.string(), reason: v.optional(v.string()) },
@@ -650,9 +671,19 @@ export const refundGenerationByKey = internalMutation({
     if (!row || row.status !== "spent") return { ok: true, refunded: 0 };
 
     const { profile } = await ensureUserAndProfile(ctx, args.email);
+    if (row.userId !== profile.userId) return { ok: true, refunded: 0 };
+
+    const plan = planGenerationRefund(row);
+    if (!plan.refund) {
+      // Another request on this charge may still deliver the song.
+      await ctx.db.patch(row._id, { failures: plan.failures });
+      return { ok: true, refunded: 0 };
+    }
+
     const now = Date.now();
     await ctx.db.patch(profile._id, {
-      credits: (profile.credits || 0) + row.amount,
+      credits: (profile.credits || 0) + plan.credits,
+      packCredits: (profile.packCredits || 0) + plan.packCredits,
       updatedAt: now,
     });
     await ctx.db.insert("creditLedger", {
@@ -662,7 +693,7 @@ export const refundGenerationByKey = internalMutation({
       metadata: { idempotencyKey: key },
       createdAt: now,
     });
-    await ctx.db.patch(row._id, { status: "refunded", updatedAt: now });
+    await ctx.db.patch(row._id, { status: "refunded", failures: plan.failures, updatedAt: now });
     return { ok: true, refunded: row.amount };
   },
 });

@@ -5,7 +5,7 @@ import { generateSong, generateAlbumArt, generateSocialPack, translateLyrics, st
 import { saveSong } from './services/songService';
 import { getUserProfile } from './services/userService';
 import { getSession, signOut, signIn, signUp, signInWithOAuthToken, startProviderSignIn } from './services/authService';
-import { getUserCredits, hasEnoughCredits, deductCredits, COSTS, formatCredits } from './services/creditService';
+import { getUserCredits, hasEnoughCredits, COSTS, formatCredits } from './services/creditService';
 import LyricsDisplay from './components/LyricsDisplay';
 import ProfileView from './components/ProfileView';
 import PricingView from './components/PricingView';
@@ -934,8 +934,9 @@ export const App: React.FC = () => {
               }
               setGeneratedSong(chunk);
           }
-          await deductCredits(session.user.email || '', COSTS.GENERATE_SONG, "song_generation");
           setStep(AppStep.SONG_DISPLAYED);
+          // The server already charged for this song — show its balance.
+          loadCredits();
       } catch (err: any) {
           console.error(err);
           toast(`Generation failed: ${err.message} You weren't charged.`, { kind: 'error', actionLabel: 'Retry', onAction: () => handleGenerate() });
@@ -1128,9 +1129,8 @@ export const App: React.FC = () => {
               }
               setGeneratedSong(chunk);
           }
-          // Deduct credits for the AI service
-          await deductCredits(session.user.email || '', COSTS.GENERATE_SONG, "song_generation");
-          setCredits(prev => Math.max(0, prev - COSTS.GENERATE_SONG));
+          // The server already charged for this import — show its balance.
+          loadCredits();
 
           setInputs(DEFAULT_INPUTS);
           setAlbumArt(null);
@@ -1413,7 +1413,7 @@ export const App: React.FC = () => {
             setLoadedSongId(s.id);
             setView(AppView.STUDIO);
             setStep(AppStep.SONG_DISPLAYED);
-          }} onBack={() => setView(AppView.LANDING)} onSignOut={() => signOut().then(() => { setSession(null); setView(AppView.AUTH); setHeaderAvatarUrl(null); })} onProfileUpdate={(updated) => setHeaderAvatarUrl(updated?.avatar_url || null)} onBuyCredits={() => setView(AppView.PRICING)} />
+          }} onBack={() => setView(AppView.LANDING)} onSignOut={() => signOut().then(() => { setSession(null); setView(AppView.AUTH); setHeaderAvatarUrl(null); })} onProfileUpdate={(updated) => { setHeaderAvatarUrl(updated?.avatar_url || null); loadCredits(); }} onBuyCredits={() => setView(AppView.PRICING)} />
           <AskAndreWidget email={session?.user?.email || ''} />
     <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>

@@ -93,6 +93,11 @@ export default defineSchema({
     userId: v.id("users"),
     amount: v.number(),
     status: v.string(), // "spent" | "refunded"
+    // Optional: rows written before these fields existed don't have them.
+    action: v.optional(v.string()), // paid action the key was charged for
+    packAmount: v.optional(v.number()), // part of `amount` drawn from packCredits
+    attempts: v.optional(v.number()), // requests admitted on this charge
+    failures: v.optional(v.number()), // how many of them failed
     createdAt: v.number(),
     updatedAt: v.optional(v.number()),
   }).index("by_key", ["key"]),

@@ -16,6 +16,7 @@ import { requireSession } from "../lib/sessionAuth";
 
 const getUserByEmailRef = makeFunctionReference<"query">("users:getUserByEmail");
 const upsertUserCredentialsRef = makeFunctionReference<"mutation">("users:upsertUserCredentials");
+const setPasswordForExistingUserRef = makeFunctionReference<"mutation">("users:setPasswordForExistingUser");
 const claimReferralCodeByEmailRef = makeFunctionReference<"mutation">("app:claimReferralCodeByEmail");
 const isSkoolMemberByEmailRef = makeFunctionReference<"query">("app:isSkoolMemberByEmail");
 const setProfileTierRef = makeFunctionReference<"mutation">("app:setProfileTier");
@@ -25,7 +26,8 @@ const dbRefs = {
   getUserProfileByEmail: { mode: "query", ref: makeFunctionReference<"query">("app:getUserProfileByEmail") },
   upsertUserProfileByEmail: { mode: "mutation", ref: makeFunctionReference<"mutation">("app:upsertUserProfileByEmail") },
   getCreditsByEmail: { mode: "mutation", ref: makeFunctionReference<"mutation">("app:getCreditsByEmail") },
-  spendCreditsByEmail: { mode: "mutation", ref: makeFunctionReference<"mutation">("app:spendCreditsByEmail") },
+  // NOTE: spendCreditsByEmail is deliberately NOT client-reachable. /api/ai and the
+  // profile mutation charge on the server; a browser charge on top billed twice.
   getSongsByEmail: { mode: "query", ref: makeFunctionReference<"query">("app:getSongsByEmail") },
   getSongCountByEmail: { mode: "query", ref: makeFunctionReference<"query">("app:getSongCountByEmail") },
   saveSongByEmail: { mode: "mutation", ref: makeFunctionReference<"mutation">("app:saveSongByEmail") },
@@ -456,15 +458,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const salt = randomBytes(16).toString("hex");
       const passwordHash = hashPassword(newPassword, salt);
-      const user: any = await client.mutation(upsertUserCredentialsRef as any, {
+      const user: any = await client.mutation(setPasswordForExistingUserRef as any, {
         email: tokenEmail,
         passwordHash,
         passwordSalt: salt,
       });
+      if (!user?._id) {
+        // The account was deleted after the link was sent. Don't claim success.
+        return res.status(401).json({ error: "This link is invalid or has expired. Please request a new one." });
+      }
       await enforceSkoolTierIfEligible(client, tokenEmail);
 
       return res.status(200).json({
-        session: { user: { id: user?._id || `user_${tokenEmail}`, email: tokenEmail } },
+        session: { user: { id: user._id, email: tokenEmail } },
         sessionToken: mintSessionForEmail(tokenEmail),
       });
     }
