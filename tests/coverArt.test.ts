@@ -175,6 +175,18 @@ describe("covers follow the artist's profile", () => {
     expect(imagePrompt()).not.toMatch(/ultra.?detailed|photorealistic|high dynamic range|hdr|cinematic|masterpiece|8k/i);
   });
 
+  it("a real photo is still a styled shoot, not a snapshot", async () => {
+    withProfile({ ...ARTIST, preferredArtStyle: "Cinematic Realism" });
+    await makeCover(SONG);
+    expect(h.writerSaw[0]).toMatch(/Look: the full outfit/);
+    expect(h.writerSaw[0]).toMatch(/Pose: body, hands and eyes/);
+    expect(imagePrompt()).toContain("styled shoot");
+    expect(imagePrompt()).toContain("follow the Lettering line");
+    for (const seen of [h.writerSaw[0], imagePrompt()]) {
+      expect(seen).not.toMatch(/phone picture|ordinary moment|ordinary clean clothes|without setting anything up|No pose/i);
+    }
+  });
+
   it("an artist who chose nothing gets a real photo", async () => {
     await makeCover(SONG);
     expect(imagePrompt()).toContain("pass as a real photograph");

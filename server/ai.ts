@@ -440,7 +440,7 @@ async function planCoverScene(song: CoverSong, artist: CoverArtist): Promise<str
   if (!hasStory(song)) return "";
   try {
     const client = new OpenAI({ apiKey: getOpenAIApiKey(), timeout: SCENE_LIMIT_MS, maxRetries: 0 });
-    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song, artist) }])).slice(0, 1_500);
+    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song, artist) }])).slice(0, 2_500);
   } catch (error: any) {
     console.error("Cover scene step failed, using the lyrics directly:", error?.message);
     return "";

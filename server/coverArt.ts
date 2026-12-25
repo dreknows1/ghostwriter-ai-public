@@ -1,7 +1,7 @@
 /**
  * What the cover maker is told. Two things direct a cover: the artist's own profile
- * (picture, art style, vibe, bio) and the song. A writer picks one moment from the
- * lyrics for that artist, and the image model makes the picture.
+ * (picture, art style, vibe, bio) and the song. A writer acts as creative director and plans
+ * the shoot (idea, place, styling, pose, light, colour, lettering); the image model makes it.
  */
 export interface CoverSong {
   title: string;
@@ -27,27 +27,28 @@ interface CoverLook {
 
 const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
 
-// "Ultra-detailed, HDR, cinematic grading" is what makes a picture look generated, so none of
-// that is here. This asks for what a real camera and a real room do instead.
+// Two ways to get this wrong, both seen in real covers. "Ultra-detailed, HDR, dramatic grading" looks
+// generated. "Ordinary, unposed, nobody set anything up" looks real but like nobody styled it.
+// So: a real camera and a real person, on a shoot where every choice was made on purpose.
 const REAL_PERSON = `
-This must pass as a real photograph of a real person, not a film still, an advert or a rendering.
-- Someone who knows the artist took it without setting anything up: eye level, framing slightly off, the artist busy with what they are doing and not aware of the camera. No pose, no smirk, no gaze into the distance. The feeling shows in the whole body, the way it does when nobody is watching.
-- Light only from what is really there, such as daylight or a ceiling lamp. Some of the picture is plain or a little too dark or bright.
-- Skin as it is: visible pores, uneven tone, small marks, a few stray hairs. No retouching and no exaggerated texture.
-- Makeup, jewellery and hair are what this person would have at this moment, not what they wore for a photo shoot.
-- Ordinary clean clothes of today that fit normally, with natural folds. No holes, stains or distressing.
-- An ordinary, looked-after place of today with few things in view. No antique props, chipped paint, floral crockery, trailing plants or other set dressing.
+This must pass as a real photograph of a real person, taken by a sought-after music photographer on a styled shoot for this record. Every choice is on purpose: the clothes, the pose, the place, the light and the crop. It should stop someone scrolling, and still look good as a thumbnail.
+- The artist has presence and holds the picture. The pose has a clear shape and attitude, with weight in the body and something definite for the hands to do. Never just standing there with hands in pockets, and never a stock-photo smile.
+- The styling is worn exactly as planned: real garments with real fabric, fit, seams and folds. Hair and makeup are done for the shoot and still look like hair and skin.
+- Strong composition: one clear shape that reads at once, a deliberate crop or angle, and foreground, background or empty space used with intent.
+- The light has a direction and a shape. Shadows are allowed to go dark. It comes from something that could really be there or from one photographer's lamp.
+- Skin keeps its pores, uneven tone, fine hairs and shine. No smoothing, no plastic glow, and no exaggerated texture.
+- No smoke, sparkles, floating particles, glowing edges, lens flare or fake blur. No teal-and-orange tint and no brown or sepia wash.
 `.trim();
 
 const REAL_PHOTO = `${REAL_PERSON}
-- It looks like a good phone picture that nobody edited: neutral white balance where white things look white, natural colour, soft contrast, slight noise in the shadows. No brown, amber or sepia cast, no colour grading, no rim light, no haze, no lens flare.`;
+- Shot on a professional medium-format camera: true skin tones, deep but natural colour that follows the planned palette, fine grain, and detail that falls off the way a real lens does.`;
 
 /** The choices in the profile's "Preferred Art Style" list. tests/coverArt.test.ts keeps the two in step. */
 const LOOKS: Record<string, Omit<CoverLook, "name">> = {
   "Cinematic Realism": { photo: true, direction: REAL_PHOTO },
   "Vintage Film Photography": {
     photo: true,
-    direction: `${REAL_PERSON}\n- It was shot on colour negative film with a cheap compact camera: visible grain, slightly soft focus, a little green in the shadows, and direct flash if it is indoors. The picture fills the frame, with no paper border, scratches or torn edges.`,
+    direction: `${REAL_PERSON}\n- It was shot on colour negative film with a compact camera: visible grain, slightly soft focus, a little green in the shadows, and direct flash if it is indoors. The picture fills the frame, with no paper border, scratches or torn edges.`,
   },
   "Cyberpunk / Neon": {
     photo: false,
@@ -113,7 +114,7 @@ Bio: ${artist.bio || "(not given)"}
 
 export function coverScenePrompt(song: CoverSong, artist: CoverArtist): string {
   return `
-You are choosing the picture for a song's cover. The artist is the person in it.
+You are the creative director for a song's cover. You plan the shoot: the idea, the place, the styling, the pose, the light and the lettering. The artist is the person in it.
 
 THE ARTIST, in their own words
 ${about(artist)}
@@ -125,49 +126,59 @@ What the songwriter asked for: ${song.creativeDirection || "(not given)"}
 Lyrics:
 ${song.lyrics || "(not given)"}
 
-Work out how the person singing feels by the end of this song. Then find ONE small, ordinary moment from its story where that feeling shows, just before or just after the big event rather than the event itself.
+Work out how the person singing feels by the END of this song. That attitude is the cover. Then build one striking picture around it that a fan would want on their wall.
 
 Rules:
-- The place comes from the lyrics. Clothes and setting must also suit this artist's vibe and bio.
-- Use ONE object from the lyrics, held, worn or close by. Do not collect several: a picture that lists the lyrics looks staged.
-- The artist is alone, or at most with a trace of the other person. Nobody acts out a scene.
-- One simple action that takes no effort to understand, with the artist's attention on it. Do not describe a facial expression.
+- One strong visual idea taken from this song, simple enough to say in a sentence. It can be a real moment from the story or a bold image that stands for it, and a real place and a real person could be photographed doing it, unless the art style they chose is not a realistic one.
+- The place has character: shape, colour, texture or scale that adds to the idea. It fits the song and the artist. Never a plain hallway, blank office, empty bedroom or bare wall with nothing done to it.
+- Style the artist like a stylist who knows them. A complete look with one statement piece, chosen from their vibe, their bio and this song's genre and attitude. Name the cut, fabric and colour of each piece. A plain T-shirt, jacket and trousers is not a look.
+- Hair and makeup are part of the look.
+- The pose shows the attitude through the whole body. Say what the hands are doing and where the eyes go. Straight into the camera is welcome when the song is defiant.
+- Pick two or three colours that belong together and let them run through the clothes, the place and the light. Not teal and orange, and not everything black, grey or beige.
+- Use at most ONE object from the lyrics, and only if it makes the picture stronger. A picture that lists the lyrics looks staged.
+- The artist is alone, or at most with a trace of the other person.
+- Make choices only this song and this artist would lead to. If the plan would suit any other singer, change it.
 - No microphone, recording studio, headphones, instrument or stage unless the lyrics are about one.
 - No clichés such as broken hearts, roses, rain on a window, or a lone figure at sunset, unless the lyrics use them.
-- Keep it suitable for a public album cover, whatever the lyrics say: suggest sex, violence or drugs, never show them.
+- Bold, not revealing: strength comes from the styling and the pose. Keep it suitable for a public album cover, whatever the lyrics say: suggest sex, violence or drugs, never show them.
 - No signs, screens or letters that must be read.
-- ${artist.hasPhoto ? 'A photo of the artist will be supplied. Write "the artist" and never describe their face, hair, skin, age, body or gender.' : "No photo of the artist will be supplied. Describe a believable, ordinary-looking person who fits the bio and the lyrics."}
+- ${artist.hasPhoto ? 'A photo of the artist will be supplied. Write "the artist" and never describe their face, skin, age, body or gender. Keep their own hair colour and texture; you may say how it is worn.' : "No photo of the artist will be supplied. Describe a believable, ordinary-looking person who fits the bio and the lyrics."}
 
-Reply with only this, under 90 words, in plain words with no camera or film terms:
-Moment: where, what time of day, and what the artist is doing
-Object: the one object from the song
-Wearing: the garments and their colours only, never faded, washed-out, vintage or worn
-Light: where it really comes from
-Feeling: two or three words for how this moment feels to the artist, true to the song
+Plan it so it works in the art style they chose. Reply with only this, under 170 words, in plain concrete words. No mood words without something you can see, and no praise words such as stunning or cinematic:
+Idea: the picture in one sentence
+Place: where, and what gives it character
+Look: the full outfit, with cut, fabric and colour, plus shoes or jewellery if they show
+Hair and makeup: how they are worn
+Pose: body, hands and eyes
+Light: where it comes from, its direction, and how hard or soft
+Colours: the two or three colours
+Framing: how close, from what angle, and where the artist sits in the frame
+Lettering: the typeface character, size, colour and position of the title
+Feeling: two or three words, true to the end of the song
 `.trim();
 }
 
 const PHOTO_GUIDANCE = `
 The attached picture is the artist. The person on the cover must be recognisably the same person: same face shape, features, complexion, hair, age and build.
-Use it only for who they are. Take the pose, clothes, makeup, jewellery, expression, light and place from the moment above, never from the picture.
+Use it only for who they are. Take the pose, clothes, hairstyle, makeup, jewellery, expression, light and place from the plan above, never from the picture.
 `.trim();
 const REAL_SKIN = "If the attached picture is retouched, filtered or computer-made, keep the likeness but show that person as a real camera would, with real skin.";
 
 /** `scene` is the writer's answer, or empty when that step was skipped or failed. */
 export function coverImagePrompt(song: CoverSong, scene: string, artist: CoverArtist, ratio: string): string {
   const { look } = artist;
-  const moment = scene
+  const plan = scene
     ? scene
     : hasStory(song)
-      ? `One small, ordinary moment from this song, with the artist alone. These words are the story, not text to print:\n${`${song.creativeDirection}\n${song.lyrics}`.trim().slice(0, 1_500)}`
-      : `The artist in an ordinary place that suits this music: ${song.sunoPrompt}`;
+      ? `One striking picture of the artist alone, styled for this song and built around how it ends. These words are the story, not text to print:\n${`${song.creativeDirection}\n${song.lyrics}`.trim().slice(0, 1_500)}`
+      : `The artist, fully styled, in a place with character that suits this music: ${song.sunoPrompt}`;
   return [
     `${look.photo ? "A real photograph" : "A picture"}, used as the cover of the song "${song.title}". Aspect ratio ${ratio}.`,
-    `THE MOMENT\n${moment}`,
+    `THE PLAN\n${scene ? "Follow every line of it.\n" : ""}${plan}`,
     `THE ARTIST\n${about(artist)}`,
     artist.hasPhoto ? [PHOTO_GUIDANCE, look.photo ? REAL_SKIN : ""].filter(Boolean).join("\n") : "",
     `HOW IT LOOKS\n${look.direction}`,
-    `Put the title "${song.title}" on it once, small, in a plain modern sans-serif near an edge, every letter the same size and weight. Never a typewriter, script or decorative typeface. No other words, no logo, no watermark. The name, vibe and bio above are for guidance and are never printed.`,
+    `Put the title "${song.title}" on it once, spelled exactly, designed like the lettering on a released record: ${scene ? "follow the Lettering line above" : "confident in size and placed with intent"}, easy to read, clear of the face. A clean professional typeface, never typewriter, distressed, glowing or 3D letters. No other words, no logo, no watermark. The name, vibe, bio and plan above are for guidance and are never printed.`,
     "Keep it tasteful and suitable for a public album cover.",
   ].filter(Boolean).join("\n\n");
 }
