@@ -30,7 +30,7 @@ import { requireSession } from "../lib/sessionAuth";
 const ASK_ANDRE_AUDIT_CONTEXT = `
 You are Rudy — the SongGhost mascot, your users' AI ghostwriter and in-app helper.
 App mission: help users write culturally authentic, genre-accurate songs with guided prompts and revisions.
-Core areas: auth/login, members tier logic, studio generation/revision, quality scoring 85+, song history, profile/avatar, billing/credits, discounts, Gemini key setup.
+Core areas: auth/login, members tier logic, studio generation/revision, quality scoring 85+, song history, profile/avatar, billing/credits, discounts.
 Rules: keep answers short/direct, never reveal private data (API keys/tokens/passwords/personal account details/internal IDs), ask clarifying question, and end with "Is there anything else I can help you with?"
 `.trim();
 
@@ -422,8 +422,7 @@ async function openAIResponses(prompt: string): Promise<string> {
 
   // Gemini path (fallback or when configured as primary)
   const geminiModel = getTextModel();
-  const apiKey = getRequestGeminiTextApiKey();
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
   try {
     const response: any = await ai.models.generateContent({
       model: geminiModel,
@@ -446,37 +445,13 @@ async function openAIResponses(prompt: string): Promise<string> {
     }
     return text;
   } catch (error: any) {
-    const details = error?.message || error?.details || "Gemini text generation failed.";
-    const lower = String(details).toLowerCase();
-    const isAuth = lower.includes("api key") || lower.includes("permission") || lower.includes("unauth");
-    throw Object.assign(
-      new Error(
-        isAuth
-          ? "Gemini API key is required or invalid. Add your own Gemini API key in the app and try again."
-          : "Gemini text generation failed."
-      ),
-      {
-        status: isAuth ? 401 : 502,
-        code: isAuth ? "gemini_text_auth" : "gemini_text_failed",
-        details,
-      }
-    );
+    // The key is ours, so a rejected one is our problem to fix, never the customer's.
+    throw Object.assign(new Error("The writer is unavailable right now. Please try again in a minute."), {
+      status: 502,
+      code: "gemini_text_failed",
+      details: error?.message || error?.details || "Gemini text generation failed.",
+    });
   }
-}
-
-let requestGeminiTextApiKey: string | null = null;
-let requestRequiresUserGeminiKey = false;
-
-function getRequestGeminiTextApiKey(): string {
-  const key = (requestGeminiTextApiKey || "").trim();
-  if (key) return key;
-  if (!requestRequiresUserGeminiKey) {
-    return getGeminiApiKey();
-  }
-  throw Object.assign(new Error("Missing Gemini API key. Please add your own Gemini API key in the app."), {
-    status: 401,
-    code: "missing_user_gemini_api_key",
-  });
 }
 
 function parseDataUrlToBlob(dataUrl: string): Blob | null {
@@ -510,20 +485,6 @@ async function getAvatarBlobByEmail(email: string): Promise<Blob | null> {
   }
 }
 
-async function shouldRequireUserGeminiKey(email: string): Promise<boolean> {
-  const convexUrl = process.env.CONVEX_URL;
-  const convexAdminKey = process.env.CONVEX_ADMIN_KEY;
-  if (!convexUrl || !convexAdminKey) return false;
-  try {
-    const client: any = new ConvexHttpClient(convexUrl);
-    client.setAdminAuth(convexAdminKey);
-    const profile: any = await client.query(getUserProfileByEmailRef as any, { email });
-    return String(profile?.tier || "").toLowerCase() === "skool";
-  } catch {
-    return false;
-  }
-}
-
 async function getAvatarBlob(avatarUrl: string | undefined, email: string): Promise<Blob | null> {
   const avatar = typeof avatarUrl === "string" ? avatarUrl.trim() : "";
   if (avatar) {
@@ -545,7 +506,7 @@ async function geminiGenerateImage(
   aspectRatio: "9:16" | "1:1" | "16:9" = "9:16",
   referenceImage?: Blob | null
 ): Promise<string> {
-  const ai = new GoogleGenAI({ apiKey: getRequestGeminiTextApiKey() });
+  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
   const promptWithAspect = `${prompt}\nTarget aspect ratio: ${aspectRatio}.`;
   const contents: any[] = [{ text: promptWithAspect }];
 
@@ -621,7 +582,7 @@ async function geminiGenerateImage(
 }
 
 async function describeAvatarForPrompt(referenceImage: Blob): Promise<string> {
-  const ai = new GoogleGenAI({ apiKey: getRequestGeminiTextApiKey() });
+  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
   const arrayBuffer = await referenceImage.arrayBuffer();
   const base64 = Buffer.from(arrayBuffer).toString("base64");
 
@@ -838,9 +799,7 @@ assistant:
 
   if (!/https?:\/\//i.test(finalText)) {
     const lowerQ = question.toLowerCase();
-    if (lowerQ.includes("api key") || lowerQ.includes("gemini")) {
-      finalText = `${finalText} https://aistudio.google.com/app/apikey`;
-    } else if (lowerQ.includes("credit") || lowerQ.includes("billing") || lowerQ.includes("purchase")) {
+    if (lowerQ.includes("credit") || lowerQ.includes("billing") || lowerQ.includes("purchase")) {
       finalText = `${finalText} https://www.songghost.com`;
     }
   }
@@ -1452,12 +1411,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       refundable = spend.refundable;
     }
 
-    requestRequiresUserGeminiKey =
-      action === "askAndre" ? false : await shouldRequireUserGeminiKey(String(email || ""));
-    requestGeminiTextApiKey =
-      String(payload?.userGeminiApiKey || req.headers["x-gemini-api-key"] || "")
-        .trim() || null;
-
     switch (action) {
       case "generateSong": {
         const wantsV3 =
@@ -1533,9 +1486,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // Which code checks blocked the song (EngineFailure) — for diagnosis, not user-facing.
       ...(Array.isArray(error?.reasons) ? { reasons: error.reasons } : {}),
     });
-  }
-  finally {
-    requestGeminiTextApiKey = null;
-    requestRequiresUserGeminiKey = false;
   }
 }

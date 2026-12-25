@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AppStep, AppView, SongInputs, UserProfile } from './types';
 import { generateSong, generateAlbumArt, generateSocialPack, translateLyrics, structureImportedSong, suggestTitles } from './services/geminiService';
 import { saveSong } from './services/songService';
@@ -12,7 +12,6 @@ import ProfileView from './components/ProfileView';
 import PricingView from './components/PricingView';
 import TermsAndPrivacy from './components/TermsAndPrivacy';
 import UtilityHub, { UtilitySection } from './components/UtilityHub';
-import ApiKeyModal from './components/ApiKeyModal';
 import MenuDrawer from './components/MenuDrawer';
 import { toast } from './components/Feedback';
 import AskAndreWidget from './components/AskAndreWidget';
@@ -684,8 +683,6 @@ export const App: React.FC = () => {
   const [albumArt, setAlbumArt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const generationInFlightRef = useRef(false);
-  // When the key modal is opened by the Generate gate, this resumes generation after save.
-  const pendingGenerateAfterKeyRef = useRef(false);
   const [loadingMessage, setLoadingMessage] = useState('');
   const [generationStageIndex, setGenerationStageIndex] = useState(0);
   const [generationLog, setGenerationLog] = useState<string[]>([]);
@@ -703,7 +700,6 @@ export const App: React.FC = () => {
   const [loadedSongId, setLoadedSongId] = useState<string | null>(null);
   const [credits, setCredits] = useState<number>(0);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
   const [utilitySection, setUtilitySection] = useState<UtilitySection>('invite');
   const [utilityReturnView, setUtilityReturnView] = useState<AppView>(AppView.LANDING);
   const [termsReturnView, setTermsReturnView] = useState<AppView>(AppView.AUTH);
@@ -786,36 +782,9 @@ export const App: React.FC = () => {
     }
   };
 
-  const hasGeminiKey = () =>
-    typeof window !== 'undefined' &&
-    !!(window.localStorage.getItem('songghost_gemini_api_key') || '').trim();
-
-  // Soft first-run nudge. Only skool-tier (community) members must bring their own
-  // Gemini key — public users use the app's key, so we don't nag them.
-  const promptForGeminiApiKeyIfMissing = useCallback(async (email?: string) => {
-    if (typeof window === 'undefined') return;
-    if (hasGeminiKey()) return;
-    try {
-      if (email) {
-        const profile = await getUserProfile(email);
-        if (String(profile?.tier || '').toLowerCase() !== 'skool') return;
-      }
-    } catch {
-      // If we can't determine tier, fall through and nudge (safe default).
-    }
-    setIsApiKeyModalOpen(true);
-  }, []);
-
-  const handleManageGeminiApiKey = useCallback(() => {
-    setIsApiKeyModalOpen(true);
-  }, []);
-
-  // Listen for service-layer requests to open the API key modal
-  // (e.g. when a Gemini-backed call fails with an auth error mid-flight).
+  // Members no longer bring their own Gemini key, so don't leave old ones in the browser.
   useEffect(() => {
-    const handler = () => setIsApiKeyModalOpen(true);
-    window.addEventListener('songghost:openApiKeyModal', handler);
-    return () => window.removeEventListener('songghost:openApiKeyModal', handler);
+    try { window.localStorage.removeItem('songghost_gemini_api_key'); } catch { /* storage blocked */ }
   }, []);
 
   // SECURITY HOTFIX: when a gated API call reports the session bearer is expired
@@ -875,7 +844,6 @@ export const App: React.FC = () => {
             const c = await getUserCredits(data.session.user.email || '');
             setCredits(c);
             await loadHeaderAvatar(data.session.user.email || '');
-            promptForGeminiApiKeyIfMissing(data.session.user.email || '');
           }
         } catch (e: any) {
           setAuthError(e?.message || 'OAuth sign in failed');
@@ -895,7 +863,6 @@ export const App: React.FC = () => {
         setView(AppView.LANDING); // Default to Landing Dashboard
         getUserCredits(sess.user.email || '').then(c => setCredits(c));
         loadHeaderAvatar(sess.user.email || '');
-        promptForGeminiApiKeyIfMissing(sess.user.email || '');
 
         const status = search.get('status');
         const sessionId = search.get('session_id');
@@ -943,24 +910,12 @@ export const App: React.FC = () => {
       const returnStep = AppStep.FAST_TRACK;
       const cleanedInputs = sanitizeUnknown(sourceInputs, LONG_TEXT);
 
-      // Fetch the profile once, up front: it's the authoritative source for tier and is
-      // reused by generateSong below (no extra fetch).
+      // Fetched once here and passed to generateSong below.
       let profile: UserProfile | null = null;
       try {
           profile = await getUserProfile(session.user.email || '');
       } catch {
-          // Non-fatal — public users can still generate with the app's key.
-      }
-
-      // Gate: skool-tier (community) members must supply their own Gemini key or the
-      // generation pipeline fails server-side. Block BEFORE spending any credits, prompt
-      // for the key, and auto-resume generation once they save it.
-      const isSkool = String(profile?.tier || '').toLowerCase() === 'skool';
-      if (isSkool && !hasGeminiKey()) {
-          generationInFlightRef.current = false;
-          pendingGenerateAfterKeyRef.current = true;
-          setIsApiKeyModalOpen(true);
-          return;
+          // Non-fatal: a song can be written without the profile.
       }
 
       const canAfford = await hasEnoughCredits(session.user.email || '', COSTS.GENERATE_SONG);
@@ -1002,20 +957,6 @@ export const App: React.FC = () => {
       } finally {
           setIsLoading(false);
           generationInFlightRef.current = false;
-      }
-  };
-
-  // Closing the key modal clears any pending auto-resume so a later unrelated save
-  // can't spuriously kick off a generation.
-  const closeApiKeyModal = () => {
-      setIsApiKeyModalOpen(false);
-      pendingGenerateAfterKeyRef.current = false;
-  };
-  // If the modal was opened by the Generate gate, resume generation once a key is saved.
-  const onApiKeySaved = () => {
-      if (pendingGenerateAfterKeyRef.current) {
-          pendingGenerateAfterKeyRef.current = false;
-          handleGenerate();
       }
   };
 
@@ -1126,7 +1067,6 @@ export const App: React.FC = () => {
             setView(AppView.LANDING);
             const c = await getUserCredits(data.session.user.email || '');
             setCredits(c);
-            promptForGeminiApiKeyIfMissing(data.session.user.email || '');
           }
       } catch (e: any) {
           setAuthError(e?.message || 'Authentication failed');
@@ -1145,20 +1085,12 @@ export const App: React.FC = () => {
       generationInFlightRef.current = true;
       const cleanedInputs = sanitizeUnknown(inputs, LONG_TEXT);
 
-      // Fetch profile up front (authoritative tier + reused below).
+      // Fetched once here and reused below.
       let profile: UserProfile | null = null;
       try {
           profile = await getUserProfile(session.user.email || '');
       } catch {
-          // Non-fatal for public users.
-      }
-
-      // Same key gate as Generate: skool members must supply their own Gemini key.
-      const isSkool = String(profile?.tier || '').toLowerCase() === 'skool';
-      if (isSkool && !hasGeminiKey()) {
-          generationInFlightRef.current = false;
-          setIsApiKeyModalOpen(true);
-          return;
+          // Non-fatal: the import works without the profile.
       }
 
       // Cost of "Structuring" is treated as a FULL GENERATION (5 credits) as it builds the song.
@@ -1413,7 +1345,6 @@ export const App: React.FC = () => {
           </div>
         </div>
         <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
       </>
     );
   }
@@ -1423,7 +1354,6 @@ export const App: React.FC = () => {
         <>
           <TermsAndPrivacy onBack={() => setView(termsReturnView)} />
           <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1443,7 +1373,6 @@ export const App: React.FC = () => {
             />
           </div>
           <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1453,7 +1382,6 @@ export const App: React.FC = () => {
         <>
           <PricingView email={session.user.email} onClose={() => setView(AppView.LANDING)} onPurchaseComplete={() => {}} />
           <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1471,7 +1399,6 @@ export const App: React.FC = () => {
             setStep(AppStep.SONG_DISPLAYED);
           }} onBack={() => setView(AppView.LANDING)} onSignOut={() => signOut().then(() => { setSession(null); setView(AppView.AUTH); setHeaderAvatarUrl(null); })} onProfileUpdate={(updated) => { setHeaderAvatarUrl(updated?.avatar_url || null); loadCredits(); }} onBuyCredits={() => setView(AppView.PRICING)} />
           <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1617,7 +1544,6 @@ export const App: React.FC = () => {
                              <WalletIcon className="w-4 h-4 text-slate-500" />
                              <span className="text-xs font-black text-slate-300 uppercase tracking-widest">Balance: {formatCredits(credits)}</span>
                          </div>
-                         <button onClick={handleManageGeminiApiKey} className="text-xs font-black text-slate-400 uppercase tracking-widest hover:text-white transition-colors">Set AI Key</button>
                          <button onClick={() => signOut().then(() => { setSession(null); setView(AppView.AUTH); })} className="text-xs font-black text-slate-600 uppercase tracking-widest hover:text-white transition-colors">Sign Out</button>
                      </div>
                  </div>
@@ -1626,12 +1552,10 @@ export const App: React.FC = () => {
              <MenuDrawer
                isOpen={isMenuOpen}
                onClose={() => setIsMenuOpen(false)}
-               onSetAiKey={handleManageGeminiApiKey}
                onOpenUtility={(section) => openUtility(section, AppView.LANDING)}
              />
         </div>
         <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1690,7 +1614,6 @@ export const App: React.FC = () => {
       <MenuDrawer
         isOpen={isMenuOpen}
         onClose={() => setIsMenuOpen(false)}
-        onSetAiKey={handleManageGeminiApiKey}
         onOpenUtility={(section) => openUtility(section, AppView.STUDIO)}
       />
 
@@ -1795,7 +1718,6 @@ export const App: React.FC = () => {
       </div>
     </div>
     <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
     </>
   );
 };
