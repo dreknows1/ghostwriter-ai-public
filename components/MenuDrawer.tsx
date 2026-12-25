@@ -3,8 +3,7 @@ import { UtilitySection } from './UtilityHub';
 
 /**
  * The app menu drawer, shared by the LANDING and STUDIO views. Previously each
- * view carried its own copy-pasted drawer and they drifted (the studio copy
- * kept dead social buttons and lost the "Set AI Key" item). One component,
+ * view carried its own copy-pasted drawer and they drifted. One component,
  * one truth.
  */
 
@@ -67,11 +66,10 @@ const ITEM_CLASS =
 interface MenuDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  onSetAiKey: () => void;
   onOpenUtility: (section: UtilitySection) => void;
 }
 
-export default function MenuDrawer({ isOpen, onClose, onSetAiKey, onOpenUtility }: MenuDrawerProps) {
+export default function MenuDrawer({ isOpen, onClose, onOpenUtility }: MenuDrawerProps) {
   if (!isOpen) return null;
 
   const visibleSocials = SOCIALS.filter((s) => s.url);
@@ -85,12 +83,6 @@ export default function MenuDrawer({ isOpen, onClose, onSetAiKey, onOpenUtility 
       />
       <div className="fixed right-3 top-16 bottom-3 z-[70] w-[19rem] rounded-[1.1rem] border border-slate-700/70 bg-[#1a1530] shadow-2xl flex flex-col overflow-hidden">
         <div className="p-3 overflow-y-auto">
-          <button
-            onClick={() => { onSetAiKey(); onClose(); }}
-            className={`${ITEM_CLASS} text-cyan-300 hover:text-cyan-200`}
-          >
-            Set AI Key
-          </button>
           <button
             onClick={() => {
               window.open('https://blog.songghost.com/home', '_blank', 'noopener,noreferrer');
