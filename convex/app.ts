@@ -1,6 +1,6 @@
 import { internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
-import { CREDITS_PUBLIC, CREDITS_SKOOL, UNLIMITED_CREDITS, CREATE_AVATAR_COST, isOwnerEmail } from "./constants";
+import { CREDITS_PUBLIC, UNLIMITED_CREDITS, CREATE_AVATAR_COST, isOwnerEmail } from "./constants";
 import {
   computeMonthlyReset,
   computeSpend,
@@ -57,14 +57,12 @@ async function ensureUserAndProfile(ctx: any, emailRaw: string) {
     // Check if user is a Skool member by email whitelist
     const skoolMember = await findSkoolMemberByEmail(ctx, email);
 
-    const isSkool = !!skoolMember;
-    const tier = isSkool ? "skool" : "public";
-    const credits = isSkool ? CREDITS_SKOOL : CREDITS_PUBLIC;
+    const tier = skoolMember ? "skool" : "public";
 
     const now = new Date().toISOString();
     const profileId = await ctx.db.insert("profiles", {
       userId: user._id,
-      credits,
+      credits: CREDITS_PUBLIC,
       lastResetDate: now,
       tier,
       updatedAt: Date.now(),
@@ -74,10 +72,8 @@ async function ensureUserAndProfile(ctx: any, emailRaw: string) {
   if (profile) {
     const skoolMember = await findSkoolMemberByEmail(ctx, email);
     if (skoolMember && profile.tier !== "skool") {
-      const upgradedCredits = Math.max(profile.credits || 0, CREDITS_SKOOL);
       await ctx.db.patch(profile._id, {
         tier: "skool",
-        credits: upgradedCredits,
         updatedAt: Date.now(),
       });
       profile = await ctx.db.get(profile._id);
@@ -261,16 +257,15 @@ export const setProfileTier = internalMutation({
   args: { email: v.string(), tier: v.string() },
   handler: async (ctx: any, args: any) => {
     const { profile } = await ensureUserAndProfile(ctx, args.email);
-    const isSkool = args.tier === "skool";
-    const credits = isSkool ? CREDITS_SKOOL : CREDITS_PUBLIC;
 
+    // Runs on every member sign-in, so it must never add credits: signing in
+    // again would be a free refill.
     await ctx.db.patch(profile._id, {
       tier: args.tier,
-      credits: Math.max(profile.credits, credits),
       updatedAt: Date.now(),
     });
 
-    return { tier: args.tier, credits: Math.max(profile.credits, credits) };
+    return { tier: args.tier, credits: profile.credits };
   },
 });
 
@@ -294,7 +289,6 @@ export const enforceSkoolTiersFromMembers = internalMutation({
       membersSeen: 0,
       usersMatched: 0,
       profilesUpgraded: 0,
-      creditsRaised: 0,
       missingUsers: 0,
     };
 
@@ -321,21 +315,16 @@ export const enforceSkoolTiersFromMembers = internalMutation({
         .first();
       if (!profile) continue;
 
-      const targetCredits = Math.max(profile.credits || 0, CREDITS_SKOOL);
-      const needsTier = profile.tier !== "skool";
-      const needsCredits = targetCredits !== profile.credits;
-      if (!needsTier && !needsCredits) continue;
+      if (profile.tier === "skool") continue;
 
       if (!dryRun) {
         await ctx.db.patch(profile._id, {
           tier: "skool",
-          credits: targetCredits,
           updatedAt: Date.now(),
         });
       }
 
       summary.profilesUpgraded += 1;
-      summary.creditsRaised += Math.max(0, targetCredits - (profile.credits || 0));
     }
 
     return summary;
@@ -435,7 +424,7 @@ export const auditSkoolTierMismatches = internalMutation({
         shouldBeSkoolButNoProfile.push(email);
         continue;
       }
-      if (profile.tier !== "skool" || (profile.credits || 0) < CREDITS_SKOOL) {
+      if (profile.tier !== "skool") {
         shouldBeSkoolButPublic.push(email);
       }
     }

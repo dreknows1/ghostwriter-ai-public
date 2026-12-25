@@ -11,7 +11,7 @@ Core product areas:
 - Song controls: users can request structural changes (example: start with chorus), language details (example: Spanish ad libs), vocalist constraints, and revision edits.
 - Song history: saved songs appear in user studio history and can be reopened.
 - Profile: display name, avatar upload/generation, style details.
-- Billing & credits: tier-based access, credits balance, and purchases. Everyone pays the same prices; there are no discounts.
+- Billing & credits: tier-based access, credits balance, and purchases. Everyone, members included, gets 25 free credits a month and pays the same prices; there are no discounts.
 - Member logic: members should map to member tier by email and receive member benefits.
 
 Important behavior rules for support answers:

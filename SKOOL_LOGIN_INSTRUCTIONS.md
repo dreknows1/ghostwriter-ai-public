@@ -30,7 +30,7 @@ Do this before creating your account or signing in.
 
 ## What members should see after successful code activation
 - `Community Access Unlocked`
-- `You get 100 credits a month`
+- `You're signed up as a community member`
 
 ## Troubleshooting
 - `Invalid or expired code`: re-check spelling and ask admin for a fresh code.

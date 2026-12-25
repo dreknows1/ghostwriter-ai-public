@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   CREDITS_PRO,
   CREDITS_PUBLIC,
-  CREDITS_SKOOL,
   CREDITS_TRIAL,
   DAY_MS,
   PRO_GRACE_MS,
@@ -47,14 +46,14 @@ describe("computeMonthlyReset", () => {
     expect(d.credits).toBe(CREDITS_PUBLIC);
   });
 
-  it("resets a skool user to 100 on month rollover", () => {
+  it("resets a community member to the same 25", () => {
     const state: ProfileCreditState = { credits: 3, tier: "skool", lastResetDate: iso(JAN) };
     const d = computeMonthlyReset(state, FEB);
     expect(d.reset).toBe(true);
-    expect(d.credits).toBe(CREDITS_SKOOL);
+    expect(d.credits).toBe(25);
   });
 
-  // Row 14: Pro crosses UTC month pre-renewal → NOT clobbered to 25/100.
+  // Row 14: Pro crosses UTC month pre-renewal → NOT clobbered to 25.
   it("SKIPS the reset for an active Pro subscriber (never clobbers to 25)", () => {
     const state: ProfileCreditState = {
       credits: 480, // spent 20 this cycle
