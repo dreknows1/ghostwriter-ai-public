@@ -1,5 +1,5 @@
+/** Free credits a month for everyone, community members included. */
 export const CREDITS_PUBLIC = 25;
-export const CREDITS_SKOOL = 100;
 
 // Server-authoritative cost of creating an avatar. MUST match
 // services/creditService.ts COSTS.CREATE_AVATAR — the charge is now enforced in

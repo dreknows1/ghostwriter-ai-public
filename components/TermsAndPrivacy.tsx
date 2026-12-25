@@ -44,7 +44,7 @@ const TermsAndPrivacy: React.FC<TermsAndPrivacyProps> = ({ onBack }) => {
 
               <div>
                 <strong className="text-white block mb-2 uppercase tracking-wide text-xs">4. Usage Limits</strong>
-                <p>Free accounts include 25 monthly credits and a storage limit of 25 songs. Community members receive 100 monthly credits, and one-time top-up packages are available for additional usage.</p>
+                <p>Free accounts, including community members, get 25 monthly credits and a storage limit of 25 songs. One-time top-up packages are available for additional usage.</p>
               </div>
 
               <div>

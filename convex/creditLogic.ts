@@ -14,8 +14,8 @@
  * Spend draws from the monthly bucket first, then packs.
  */
 
+/** Free credits a month for everyone, community members included. */
 export const CREDITS_PUBLIC = 25;
-export const CREDITS_SKOOL = 100;
 export const CREDITS_PRO = 500;
 /**
  * Metered trial allowance (Andre: "meter the trial"). A 7-day free trial does
@@ -83,10 +83,10 @@ export function isProActive(state: ProfileCreditState, now: number, graceMs = 0)
   return state.plan === "pro" && (state.planExpiresAt ?? 0) + graceMs > now;
 }
 
-/** Monthly baseline for a profile: 500 active-Pro / 100 skool / 25 public. */
+/** Monthly baseline for a profile: 500 on active Pro, 25 for everyone else. */
 export function baselineCredits(state: ProfileCreditState, now: number): number {
   if (isProActive(state, now)) return CREDITS_PRO;
-  return state.tier === "skool" ? CREDITS_SKOOL : CREDITS_PUBLIC;
+  return CREDITS_PUBLIC;
 }
 
 /** Total spendable credits across both buckets. */
@@ -124,8 +124,8 @@ export interface ResetDecision {
  *
  * - Same calendar month as last reset → no reset.
  * - New month + active Pro → SKIP (their refill comes from renewal events; the
- *   calendar reset must never clobber a subscriber down to 25/100).
- * - New month otherwise → reset monthly bucket to the tier baseline.
+ *   calendar reset must never clobber a subscriber down to 25).
+ * - New month otherwise → reset monthly bucket to 25.
  *
  * `packCredits` is never referenced here — packs survive every rollover.
  */
@@ -138,8 +138,7 @@ export function computeMonthlyReset(state: ProfileCreditState, now: number): Res
   if (isProActive(state, now, PRO_GRACE_MS)) {
     return { reset: false, credits: state.credits };
   }
-  const baseline = state.tier === "skool" ? CREDITS_SKOOL : CREDITS_PUBLIC;
-  return { reset: true, credits: baseline, lastResetDate: new Date(now).toISOString() };
+  return { reset: true, credits: CREDITS_PUBLIC, lastResetDate: new Date(now).toISOString() };
 }
 
 // ---------------------------------------------------------------------------

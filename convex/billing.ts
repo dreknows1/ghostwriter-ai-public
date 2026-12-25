@@ -6,13 +6,11 @@ import {
   applyProGrant,
   planRevenueCatApply,
   spendableTotal,
+  CREDITS_PUBLIC,
   PACK_CREDITS,
   PRO_PRODUCT_IDS,
   type GrantDecision,
 } from "./creditLogic";
-
-const CREDITS_PUBLIC = 25;
-const CREDITS_SKOOL = 100;
 
 function normalizeEmail(email: string) {
   return email.toLowerCase().trim();
@@ -56,13 +54,11 @@ async function ensureUserAndProfile(ctx: any, email: string) {
   if (!profile) {
     const skoolMember = await findSkoolMemberByEmail(ctx, normalizedEmail);
 
-    const isSkool = !!skoolMember;
-    const tier = isSkool ? "skool" : "public";
-    const credits = isSkool ? CREDITS_SKOOL : CREDITS_PUBLIC;
+    const tier = skoolMember ? "skool" : "public";
 
     const profileId = await ctx.db.insert("profiles", {
       userId: user._id,
-      credits,
+      credits: CREDITS_PUBLIC,
       lastResetDate: new Date().toISOString(),
       tier,
       updatedAt: Date.now(),
@@ -74,7 +70,6 @@ async function ensureUserAndProfile(ctx: any, email: string) {
     if (skoolMember && profile.tier !== "skool") {
       await ctx.db.patch(profile._id, {
         tier: "skool",
-        credits: Math.max(profile.credits || 0, CREDITS_SKOOL),
         updatedAt: Date.now(),
       });
       profile = await ctx.db.get(profile._id);
