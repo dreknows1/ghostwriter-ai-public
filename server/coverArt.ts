@@ -87,7 +87,7 @@ export function readCoverSong(payload: any): CoverSong {
     // Tags like [808 Drop] are directions for the music, not part of the story.
     lyrics: text(payload?.lyrics, 20_000).replace(/\[[^\]\n]*\]/g, "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 6_000),
     creativeDirection: text(payload?.creativeDirection, 2_000),
-    sunoPrompt: text(payload?.sunoPrompt, 200),
+    sunoPrompt: text(payload?.sunoPrompt, 600),
   };
 }
 
@@ -123,8 +123,8 @@ Shape of the cover: ${ratio} (width:height)
 THE SONG
 Title: ${song.title}
 What the songwriter asked for: ${song.creativeDirection || "(not given)"}
-Lyrics:
-${song.lyrics || "(not given)"}
+${song.lyrics ? "" : `How it sounds: ${song.sunoPrompt || "(not given)"}\n`}Lyrics:
+${song.lyrics || "(not given: build the idea from the title and the sound, and invent no story details)"}
 
 Work out how the person singing feels by the END of this song. That attitude is the cover. Then build one striking picture around it that a fan would remember.
 
@@ -172,7 +172,7 @@ export function coverImagePrompt(song: CoverSong, scene: string, artist: CoverAr
     ? scene
     : hasStory(song)
       ? `One striking picture of the artist alone, styled for this song and built around how it ends. These words are the story, not text to print:\n${`${song.creativeDirection}\n${song.lyrics}`.trim().slice(0, 1_500)}`
-      : `The artist, fully styled, in a place with character that suits this music: ${song.sunoPrompt}`;
+      : `The artist, fully styled, in a place with character that suits this music: ${song.sunoPrompt.slice(0, 200)}`;
   return [
     `${look.photo ? "A real photograph" : "A picture"}, used as the cover of the song "${song.title}". Aspect ratio ${ratio}.`,
     `THE PLAN\n${scene ? "Follow every line of it.\n" : ""}${plan}`,

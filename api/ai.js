@@ -22495,7 +22495,7 @@ function readCoverSong(payload) {
     // Tags like [808 Drop] are directions for the music, not part of the story.
     lyrics: text(payload?.lyrics, 2e4).replace(/\[[^\]\n]*\]/g, "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 6e3),
     creativeDirection: text(payload?.creativeDirection, 2e3),
-    sunoPrompt: text(payload?.sunoPrompt, 200)
+    sunoPrompt: text(payload?.sunoPrompt, 600)
   };
 }
 function readCoverArtist(profile, hasPhoto) {
@@ -22527,8 +22527,9 @@ Shape of the cover: ${ratio} (width:height)
 THE SONG
 Title: ${song.title}
 What the songwriter asked for: ${song.creativeDirection || "(not given)"}
-Lyrics:
-${song.lyrics || "(not given)"}
+${song.lyrics ? "" : `How it sounds: ${song.sunoPrompt || "(not given)"}
+`}Lyrics:
+${song.lyrics || "(not given: build the idea from the title and the sound, and invent no story details)"}
 
 Work out how the person singing feels by the END of this song. That attitude is the cover. Then build one striking picture around it that a fan would remember.
 
@@ -22571,7 +22572,7 @@ function coverImagePrompt(song, scene, artist, ratio) {
   const { look } = artist;
   const plan = scene ? scene : hasStory(song) ? `One striking picture of the artist alone, styled for this song and built around how it ends. These words are the story, not text to print:
 ${`${song.creativeDirection}
-${song.lyrics}`.trim().slice(0, 1500)}` : `The artist, fully styled, in a place with character that suits this music: ${song.sunoPrompt}`;
+${song.lyrics}`.trim().slice(0, 1500)}` : `The artist, fully styled, in a place with character that suits this music: ${song.sunoPrompt.slice(0, 200)}`;
   return [
     `${look.photo ? "A real photograph" : "A picture"}, used as the cover of the song "${song.title}". Aspect ratio ${ratio}.`,
     `THE PLAN
@@ -22848,6 +22849,7 @@ function isCreativeRefusal(text2) {
   return false;
 }
 var getUserProfileByEmailRef = makeFunctionReference("app:getUserProfileByEmail");
+var getSongsByEmailRef = makeFunctionReference("app:getSongsByEmail");
 var spendCreditsStrictByEmailRef = makeFunctionReference("app:spendCreditsStrictByEmail");
 var refundGenerationByKeyRef = makeFunctionReference("app:refundGenerationByKey");
 var GENERATE_SONG_COST = 10;
@@ -22953,6 +22955,22 @@ async function getArtistProfile(email) {
     return null;
   }
 }
+async function getSavedLyrics(email, title, sunoPrompt) {
+  const client = convexAdminClient();
+  if (!client || !email || !title) return "";
+  try {
+    const songs = await Promise.race([
+      client.query(getSongsByEmailRef, { email }),
+      new Promise((resolve) => setTimeout(() => resolve([]), 5e3))
+    ]);
+    const same = (a, b) => String(a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
+    const named = songs.filter((s) => same(s.title, title));
+    return String((named.find((s) => same(s.suno_prompt, sunoPrompt)) ?? named[0])?.lyrics || "");
+  } catch (error) {
+    console.error("Cover made without the saved lyrics:", error?.message);
+    return "";
+  }
+}
 async function getProfilePhoto(profile) {
   const avatar = typeof profile?.avatar_url === "string" ? profile.avatar_url.trim() : "";
   let photo = null;
@@ -22971,7 +22989,7 @@ async function getProfilePhoto(profile) {
 }
 var SCENE_LIMIT_MS = 4e4;
 async function planCoverScene(song, artist, ratio) {
-  if (!hasStory(song)) return "";
+  if (!hasStory(song) && !song.sunoPrompt) return "";
   try {
     const client = new OpenAI({ apiKey: getOpenAIApiKey(), timeout: SCENE_LIMIT_MS, maxRetries: 0 });
     return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song, artist, ratio) }])).slice(0, 2500);
@@ -22983,8 +23001,12 @@ async function planCoverScene(song, artist, ratio) {
 async function generateAlbumArt(payload) {
   const { aspectRatio } = payload || {};
   const ratio = aspectRatio === "1:1" || aspectRatio === "16:9" ? aspectRatio : "9:16";
-  const song = readCoverSong(payload);
-  const profile = await getArtistProfile(sanitizeEmail(payload?.email || ""));
+  const email = sanitizeEmail(payload?.email || "");
+  const [profile, savedLyrics] = await Promise.all([
+    getArtistProfile(email),
+    payload?.lyrics ? "" : getSavedLyrics(email, String(payload?.songTitle || ""), String(payload?.sunoPrompt || ""))
+  ]);
+  const song = readCoverSong(savedLyrics ? { ...payload, lyrics: savedLyrics } : payload);
   const photo = await getProfilePhoto(profile);
   const artist = readCoverArtist(profile, Boolean(photo));
   const scene = await planCoverScene(song, artist, ratio);
