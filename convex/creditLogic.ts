@@ -366,12 +366,10 @@ export interface AvatarChargeContext {
   addingAvatar: boolean;
   /** Owner (unlimited) account — never charged. */
   isOwner: boolean;
-  /** Skool member — avatars are free (matches the prior client rule). */
-  isSkool: boolean;
 }
 
 export interface AvatarChargePlan {
-  /** Deduct `cost` — a first-time avatar for a paying (non-member) user. */
+  /** Deduct `cost` — a first-time avatar for anyone but the owner. */
   charge: boolean;
   /** Insufficient balance — the caller MUST NOT persist the avatar. */
   reject: boolean;
@@ -384,11 +382,12 @@ export interface AvatarChargePlan {
 /**
  * Server-authoritative avatar-creation charge (pure). Unlike a generation, an
  * avatar has no per-request idempotency key — the DB STATE TRANSITION is the
- * idempotency guarantee: only the FIRST avatar a non-owner, non-member sets
+ * idempotency guarantee: only the FIRST avatar a non-owner sets
  * (empty→present) costs `cost`; every later save with an avatar already on file
- * is free, so a re-save can never double-charge. Owner + skool members are always
- * free. Insufficient balance ⇒ `reject` so the caller leaves the avatar unset and
- * routes the user to the paywall (no partial charge). Extracted here so the charge
+ * is free, so a re-save can never double-charge. Only the owner is always free;
+ * community members pay like everyone else. Insufficient balance ⇒ `reject` so the
+ * caller leaves the avatar unset and routes the user to the paywall (no partial
+ * charge). Extracted here so the charge
  * rule is unit-testable without a Convex runtime — mirrors planKeyedSpend.
  */
 export function planAvatarCharge(
@@ -397,8 +396,8 @@ export function planAvatarCharge(
   ctx: AvatarChargeContext
 ): AvatarChargePlan {
   const available = spendableTotal(state);
-  // Free: nothing added, avatar already on file, owner, or skool member.
-  if (!ctx.addingAvatar || ctx.hadAvatar || ctx.isOwner || ctx.isSkool) {
+  // Free: nothing added, avatar already on file, or owner.
+  if (!ctx.addingAvatar || ctx.hadAvatar || ctx.isOwner) {
     return { charge: false, reject: false, available };
   }
   const decision = computeSpendChecked(state.credits ?? 0, state.packCredits ?? 0, cost);
