@@ -40,12 +40,5 @@ export const hasEnoughCredits = async (email: string, cost: number = 1): Promise
   return credits >= cost;
 };
 
-export const deductCredits = async (email: string, amount: number = 1, reason: string = "app_usage"): Promise<number> => {
-  try {
-    const next = await callDb("spendCreditsByEmail", { email, amount, reason });
-    return Number(next ?? 0);
-  } catch (e) {
-    console.error("Credit deduction failed:", e);
-    return await getUserCredits(email);
-  }
-};
+// There is no client-side "deduct": the server charges for paid work itself. The
+// browser only reads the balance, and must never charge on top of the server.

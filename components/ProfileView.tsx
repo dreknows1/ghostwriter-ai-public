@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { UserProfile, SavedSong, Transaction } from '../types';
 import { getUserProfile, upsertUserProfile, deleteUserProfile, getUserTransactions } from '../services/userService';
 import { getSavedSongs, deleteSong, deleteAllUserSongs } from '../services/songService';
-import { COSTS, deductCredits, hasEnoughCredits, formatCredits } from '../services/creditService';
+import { COSTS, hasEnoughCredits, formatCredits } from '../services/creditService';
 import { toast, confirmDialog } from './Feedback';
 import { 
     LoadingSpinner, ProfileIcon, TrashIcon, ImageIcon, 
@@ -108,19 +108,33 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
       const updatedProfilePayload = { ...baseProfile, ...editData, user_email: email };
       
       const result = await upsertUserProfile(updatedProfilePayload);
-      
+      // The server charges for a first avatar and leaves it unsaved when the balance
+      // can't cover it, so follow its answer instead of assuming the avatar stuck.
+      const avatarRejected = !!result.data?.avatarRejected;
+      const avatarUrl = avatarRejected ? (profile?.avatar_url || '') : updatedProfilePayload.avatar_url;
+
       // Map back from the result to ensure internal state is clean
       const finalUpdated: UserProfile = result.data ? {
           ...updatedProfilePayload,
           id: result.data.id || updatedProfilePayload.id,
+          avatar_url: avatarUrl,
           credits: result.data.credits ?? updatedProfilePayload.credits,
+          pack_credits: result.data.pack_credits ?? updatedProfilePayload.pack_credits,
+          credits_total: result.data.credits_total ?? updatedProfilePayload.credits_total,
           // Ensure we normalize the database email back to our user_email prop
           user_email: (result.data as any).email || updatedProfilePayload.user_email
       } : updatedProfilePayload;
 
       setProfile(finalUpdated);
+      if (avatarRejected) setEditData(prev => ({ ...prev, avatar_url: avatarUrl || '' }));
       if (onProfileUpdate) onProfileUpdate(finalUpdated);
-      toast('Profile updated successfully.', 'success');
+      if (avatarRejected) {
+          toast('Not enough credits to add your avatar. The rest of your profile was saved.', { kind: 'error', actionLabel: 'Buy credits', onAction: onBuyCredits });
+      } else if (result.data?.avatarCharged) {
+          toast(`Profile saved. Avatar created. ${COSTS.CREATE_AVATAR} credits used.`, 'success');
+      } else {
+          toast('Profile updated successfully.', 'success');
+      }
     } catch (err) {
       console.error("Save error:", err);
       toast('Failed to save profile.', 'error');
@@ -167,10 +181,9 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                             toast(`Insufficient credits — creating an avatar costs ${COSTS.CREATE_AVATAR} credits.`, { kind: 'error', actionLabel: 'Buy credits', onAction: onBuyCredits });
                             return;
                         }
-                        await deductCredits(email, COSTS.CREATE_AVATAR, "avatar_creation");
                     }
                     setEditData(prev => ({...prev, avatar_url: dataUrl}));
-                    const msg = isMember ? 'Avatar updated. Free for members.' : alreadyHasAvatar ? 'Avatar updated.' : `Avatar created. ${COSTS.CREATE_AVATAR} credits used.`;
+                    const msg = isMember ? 'Avatar updated. Free for members.' : alreadyHasAvatar ? 'Avatar updated.' : `Avatar ready. Save your profile to apply it (${COSTS.CREATE_AVATAR} credits).`;
                     toast(msg, 'success');
                 }
             }
@@ -302,7 +315,7 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                         <div className="glass-panel bg-gradient-to-br from-orange-900/25 to-slate-900 rounded-[2rem] md:rounded-[2.5rem] p-8 relative overflow-hidden">
                             <h3 className="text-sm font-black uppercase tracking-[0.2em] text-orange-400 mb-4">Available Credits</h3>
-                            <div className="text-5xl md:text-6xl font-black text-white mb-2">{formatCredits(profile?.credits ?? 0)}</div>
+                            <div className="text-5xl md:text-6xl font-black text-white mb-2">{formatCredits(profile?.credits_total ?? profile?.credits ?? 0)}</div>
                             
                             {nextRefillDate && (
                                 <div className="mb-4 inline-block px-3 py-1 bg-orange-500/10 rounded-lg border border-orange-500/20">
@@ -448,7 +461,7 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                     <div className="bg-[#161030] border border-slate-800 rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 mb-12 flex items-center justify-between relative overflow-hidden gap-4">
                         <div className="relative z-10">
                             <span className="text-sm font-black uppercase tracking-[0.2em] text-slate-400 block mb-2">Current Balance</span>
-                            <span className="text-5xl md:text-7xl font-black text-white tracking-tighter block mb-4">{formatCredits(profile?.credits)}</span>
+                            <span className="text-5xl md:text-7xl font-black text-white tracking-tighter block mb-4">{formatCredits(profile?.credits_total ?? profile?.credits)}</span>
                             
                             {nextRefillDate && (
                                 <div className="flex flex-col gap-1 mt-2">

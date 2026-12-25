@@ -14,6 +14,15 @@ type AIAction =
 
 const GEMINI_KEY_STORAGE = "songghost_gemini_api_key";
 
+/**
+ * One id per paid request. The server charges against it, so a dropped stream that
+ * falls back to the classic request (or a retry) is charged once, not twice.
+ */
+function newGenerationKey(): string {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  return uuid || `gen_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -159,7 +168,8 @@ async function* streamSongEvents(
   inputs: unknown,
   email: string,
   userProfile: unknown,
-  userGeminiApiKey: string
+  userGeminiApiKey: string,
+  generationKey: string
 ): AsyncGenerator<string> {
   const resp = await authorizedFetch("/api/ai", {
     method: "POST",
@@ -167,9 +177,14 @@ async function* streamSongEvents(
     body: JSON.stringify({
       action: "generateSong",
       email,
-      payload: { inputs, userProfile, userGeminiApiKey, stream: true },
+      payload: { inputs, userProfile, userGeminiApiKey, stream: true, generationKey },
     }),
   });
+  if (resp.status === 402 || resp.status === 409) {
+    // The server refused the charge; asking again over the classic path can't help.
+    const body = await resp.json().catch(() => null);
+    throw Object.assign(new Error(body?.error || "You're out of credits."), { fromServer: true });
+  }
   if (!resp.ok || !resp.body) {
     throw new Error(`stream unavailable (${resp.status})`);
   }
@@ -227,10 +242,13 @@ export async function* generateSong(
   const storedKey =
     typeof window !== "undefined" ? (window.localStorage.getItem(GEMINI_KEY_STORAGE) || "") : "";
 
+  // Shared by the stream and the classic fallback below: one song, one charge.
+  const generationKey = newGenerationKey();
+
   // Prefer the live stream: lyrics appear as they're written, stages are real.
   let yieldedLyrics = false;
   try {
-    for await (const chunk of streamSongEvents(safeInputs, safeEmail, safeProfile, storedKey)) {
+    for await (const chunk of streamSongEvents(safeInputs, safeEmail, safeProfile, storedKey, generationKey)) {
       if (typeof chunk === "string" && !chunk.startsWith("__STATUS__:") && chunk.trim()) {
         yieldedLyrics = true;
       }
@@ -245,7 +263,7 @@ export async function* generateSong(
     // Stream never got going (older deploy, proxy buffering, network) — classic path.
   }
 
-  const pending = callAI<{ text: string }>("generateSong", email, { inputs, userProfile });
+  const pending = callAI<{ text: string }>("generateSong", email, { inputs, userProfile, generationKey });
   const statusMessages = [
     "Rudy is listening...",
     "Drafting lyrics and structure...",
@@ -285,6 +303,7 @@ export async function* editSong(
     editInstruction,
     inputs,
     userProfile,
+    generationKey: newGenerationKey(),
   });
   yield* singleYield(result.text || "");
 }
@@ -299,6 +318,7 @@ export async function* structureImportedSong(
     rawText,
     inputs,
     userProfile,
+    generationKey: newGenerationKey(),
   });
   yield* singleYield(result.text || "");
 }
@@ -317,6 +337,7 @@ export async function generateAlbumArt(
     style,
     aspectRatio,
     avatarUrl,
+    generationKey: newGenerationKey(),
   });
   if (!result.imageDataUrl) throw new Error("Image generation failed");
   return result.imageDataUrl;
@@ -342,6 +363,7 @@ export async function* polishSong(currentLyrics: string, genre: string, email: s
     originalSong: `Title: Draft\n### SUNO Prompt\n${genre}\n### Lyrics\n${currentLyrics}`,
     editInstruction: `Polish for ${genre}. Keep structure and improve performance cues.`,
     inputs: { genre },
+    generationKey: newGenerationKey(),
   });
   yield* singleYield(result.text || "");
 }

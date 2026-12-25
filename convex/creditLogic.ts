@@ -215,14 +215,93 @@ export function computeSpendChecked(
 // Server-authoritative, idempotent generation spend (N1/B1 must-fix)
 // ---------------------------------------------------------------------------
 
+/**
+ * How long after a charge the same generation key may be retried for free. Covers
+ * the 300s function limit plus a client retry; anything later is a new request.
+ */
+export const GENERATION_KEY_RETRY_WINDOW_MS = 15 * 60_000;
+/**
+ * Requests one charge can cover at a time: the original plus ONE retry (the
+ * stream→classic fallback sends two POSTs for one song). Failed attempts free
+ * their slot.
+ */
+export const GENERATION_KEY_MAX_LIVE_ATTEMPTS = 2;
+
+/** The parts of a `spentKeys` row the key rules need. */
+export interface GenerationKeyRow {
+  userId: string;
+  amount: number;
+  status: string; // "spent" | "refunded"
+  createdAt: number;
+  updatedAt?: number;
+  /** Paid action the key was charged for (absent on rows written before this field). */
+  action?: string;
+  /** Requests admitted on the current charge (absent = 1). */
+  attempts?: number;
+  /** How many of those requests failed (absent = 0). */
+  failures?: number;
+  /** Portion of `amount` drawn from packCredits (absent = 0). */
+  packAmount?: number;
+}
+
+/**
+ * Decide what a generation key entitles a request to. The key comes from the
+ * client, so an existing charge covers a request only when it is the same user,
+ * action and price, soon after the charge, with a retry slot left. Otherwise one
+ * cheap charge could unlock unlimited (or more expensive) work.
+ *
+ *  - "new"      → no charge is held for this key; charge it.
+ *  - "retry"    → the held charge covers this request; charge nothing.
+ *  - "rejected" → the key can't be used for this request.
+ */
+export function classifyGenerationKey(
+  row: GenerationKeyRow | null | undefined,
+  request: { userId: string; amount: number; action: string },
+  now: number
+): "new" | "retry" | "rejected" {
+  if (!row) return "new";
+  if (row.userId !== request.userId) return "rejected";
+  if (row.amount !== request.amount) return "rejected";
+  if (row.action !== undefined && row.action !== request.action) return "rejected";
+  // The earlier charge was returned, so this attempt pays again.
+  if (row.status !== "spent") return "new";
+  if (now - (row.updatedAt ?? row.createdAt) > GENERATION_KEY_RETRY_WINDOW_MS) return "rejected";
+  const live = (row.attempts ?? 1) - (row.failures ?? 0);
+  return live >= GENERATION_KEY_MAX_LIVE_ATTEMPTS ? "rejected" : "retry";
+}
+
+export interface GenerationRefundPlan {
+  /** Every request on this charge has failed: return the credits. */
+  refund: boolean;
+  /** Updated failure count to store. */
+  failures: number;
+  /** Credits going back to each bucket (0 unless `refund`). */
+  credits: number;
+  packCredits: number;
+}
+
+/**
+ * Record one failed request on a charged key. The charge is returned only once
+ * EVERY request it covered has failed; refunding on the first failure would make
+ * a retry that succeeds free. Credits go back to the bucket they came from, so
+ * purchased credits never turn into expiring monthly ones.
+ */
+export function planGenerationRefund(row: GenerationKeyRow): GenerationRefundPlan {
+  const attempts = row.attempts ?? 1;
+  const failures = Math.min(attempts, (row.failures ?? 0) + 1);
+  if (failures < attempts) return { refund: false, failures, credits: 0, packCredits: 0 };
+  const packCredits = Math.min(row.amount, Math.max(0, row.packAmount ?? 0));
+  return { refund: true, failures, credits: row.amount - packCredits, packCredits };
+}
+
 export interface KeyedSpendContext {
   /**
-   * A spentKeys row with status "spent" already exists for this generation key
-   * — the request was already charged (a retried/dropped SSE stream, the
-   * stream→classic fallback that fires TWO POSTs for ONE generation, or a
-   * network retry). Proceed with generation but charge nothing.
+   * This generation key already holds a charge that covers this request (see
+   * classifyGenerationKey "retry"). Proceed with generation but charge nothing.
    */
   keySeen: boolean;
+  /** The key was already used up or belongs to a different request. */
+  keyRejected?: boolean;
   /** Owner (unlimited) account — never deduct. */
   isOwner: boolean;
 }
@@ -232,12 +311,10 @@ export interface KeyedSpendPlan {
   proceed: boolean;
   /**
    * A fresh deduction happens on this call — true ONLY for a first-time charge.
-   * false for an owner or a deduped key. The server refunds on generation
-   * failure only when `charged` is true, so a deduped sibling request never
-   * refunds a charge it doesn't own.
+   * false for an owner or a deduped key.
    */
   charged: boolean;
-  reason?: "duplicate_key" | "owner_unlimited" | "insufficient_credits" | "invalid_amount";
+  reason?: "duplicate_key" | "key_rejected" | "owner_unlimited" | "insufficient_credits" | "invalid_amount";
   /** The deduction to persist; present only when `charged`. */
   decision?: CheckedSpendDecision;
   /** Spendable total before the attempt (drives the 402 payload). */
@@ -259,6 +336,8 @@ export function planKeyedSpend(
   const available = spendableTotal(state);
   // Owner: unlimited — always proceed, never deduct.
   if (ctx.isOwner) return { proceed: true, charged: false, reason: "owner_unlimited", available };
+  // Key already used up, or charged for a different request — refuse the work.
+  if (ctx.keyRejected) return { proceed: false, charged: false, reason: "key_rejected", available };
   // Already charged for this generation key — proceed, but do not double-charge.
   if (ctx.keySeen) return { proceed: true, charged: false, reason: "duplicate_key", available };
   // Reject a malformed amount (<= 0, non-integer, NaN, Infinity) BEFORE computing a
@@ -389,6 +468,9 @@ export function fallbackExpiry(now: number, periodType?: string): number {
  * INITIAL_PURCHASE — can't regress a later paid-through date. If neither yields
  * a future expiry, a sane one is derived so the grant isn't left
  * instantly-expired (which the next calendar reset would then wipe).
+ *
+ * A Stripe payment never LOWERS the bucket: web purchases used to be added to it,
+ * so a subscriber can hold more than 500 there that they already paid for.
  */
 export function applyProGrant(
   state: ProfileCreditState,
@@ -401,7 +483,8 @@ export function applyProGrant(
   let target = Math.max(expiresAt ?? 0, state.planExpiresAt ?? 0);
   if (target <= now) target = fallbackExpiry(now, periodType);
   const isTrial = periodType === "TRIAL";
-  const grantCredits = isTrial ? CREDITS_TRIAL : CREDITS_PRO;
+  const planCredits = isTrial ? CREDITS_TRIAL : CREDITS_PRO;
+  const grantCredits = source === "stripe" ? Math.max(planCredits, credits) : planCredits;
   return {
     action: "pro_grant",
     changed: true,

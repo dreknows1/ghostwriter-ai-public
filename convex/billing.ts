@@ -165,8 +165,8 @@ export const applyStripeCheckoutCredits = internalMutation({
  *  - Pro subscription (pkgId `pro_monthly`, initial + renewal) → monthly bucket
  *    SET to 500, plan/planExpiresAt/planSource="stripe" stamped (never additive).
  *  - One-time packs (pkgId `pack_*`)                          → packCredits +=.
- *  - Unknown/legacy pkgId (e.g. old client reconcile calls)   → additive to the
- *    monthly bucket, preserving prior behavior.
+ *  - Unknown/missing pkgId (e.g. an old checkout)             → packCredits +=
+ *    `credits`. Paid credits must never land where the monthly reset wipes them.
  * Idempotent via `transactions.by_session` + `stripeEvents.by_event` (unchanged).
  */
 export const applyStripeCheckoutCreditsByEmail = internalMutation({
@@ -214,12 +214,11 @@ export const applyStripeCheckoutCreditsByEmail = internalMutation({
     } else if (PACK_CREDITS[pkgId]) {
       decision = applyPackGrant(state, pkgId, "stripe");
     } else {
-      // Legacy / unknown pkgId (e.g. api/checkout-complete fallback with no
-      // pkgId): keep the historical additive-to-monthly-bucket behavior.
+      // Unknown pkgId: still paid for, so it goes in the bucket that never resets.
       decision = {
         action: "pack_grant",
         changed: true,
-        patch: { credits: state.credits + args.credits },
+        patch: { packCredits: state.packCredits + args.credits },
         ledgerDelta: args.credits,
         ledgerReason: "stripe_checkout",
       };
