@@ -1,8 +1,7 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { LoadingSpinner } from './icons';
 import { toast } from './Feedback';
-import { authorizedFetch } from '../services/authService';
 
 interface PricingViewProps {
     email: string;
@@ -14,7 +13,7 @@ const SUBSCRIPTION = {
     id: 'pro_monthly',
     name: 'Pro Monthly',
     credits: 500,
-    basePrice: 24.99,
+    price: 24.99,
     subtitle: 'Best Value — Subscription',
 };
 
@@ -26,27 +25,6 @@ const CREDIT_PACKS = [
 
 const PricingView: React.FC<PricingViewProps> = ({ email, onClose }) => {
     const [processingId, setProcessingId] = useState<string | null>(null);
-    const [userTier, setUserTier] = useState<string>('public');
-
-    useEffect(() => {
-        const fetchTier = async () => {
-            try {
-                const res = await authorizedFetch('/api/db', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'getUserProfileByEmail', payload: { email } }),
-                });
-                const json = await res.json();
-                if (json.data?.tier) setUserTier(json.data.tier);
-            } catch (e) {
-                console.error('Failed to fetch tier:', e);
-            }
-        };
-        fetchTier();
-    }, [email]);
-
-    const isSkool = userTier === 'skool';
-    const subDiscount = isSkool ? 0.75 : 1;
 
     const handlePurchase = async (priceId: string) => {
         setProcessingId(priceId);
@@ -76,8 +54,7 @@ const PricingView: React.FC<PricingViewProps> = ({ email, onClose }) => {
         }
     };
 
-    const subPrice = SUBSCRIPTION.basePrice * subDiscount;
-    const subPerCredit = (subPrice / SUBSCRIPTION.credits).toFixed(3);
+    const subPerCredit = (SUBSCRIPTION.price / SUBSCRIPTION.credits).toFixed(3);
 
     return (
         <div className="w-full max-w-7xl mx-auto pt-24 md:pt-32 px-4 md:px-6 pb-20 animate-fade-in">
@@ -85,11 +62,6 @@ const PricingView: React.FC<PricingViewProps> = ({ email, onClose }) => {
                 <button onClick={onClose} className="text-slate-500 hover:text-white mb-6 text-sm font-black uppercase tracking-[0.14em] md:tracking-[0.3em]">&larr; Back to Studio</button>
                 <h2 className="heading-display text-4xl md:text-6xl font-black text-white mb-4 tracking-tighter">Plans & Credits</h2>
                 <p className="text-slate-400 font-black uppercase tracking-[0.14em] md:tracking-[0.2em] text-sm md:text-base">Credits mapped to real generation usage.</p>
-                {isSkool && (
-                    <div className="mt-4 inline-block rounded-full bg-emerald-500/10 border border-emerald-500/30 px-6 py-2">
-                        <span className="text-emerald-400 text-sm font-black uppercase tracking-widest">Community Member &mdash; 25% Off Subscription</span>
-                    </div>
-                )}
              </div>
 
              {/* ── Subscription (Hero) ── */}
@@ -103,16 +75,9 @@ const PricingView: React.FC<PricingViewProps> = ({ email, onClose }) => {
                     <p className="text-[10px] text-slate-500 font-black uppercase tracking-[0.22em] mb-6">{SUBSCRIPTION.subtitle}</p>
 
                     <div className="flex justify-center items-baseline gap-1 mb-3">
-                        <span className="text-6xl md:text-7xl font-black text-white">${subPrice.toFixed(2)}</span>
+                        <span className="text-6xl md:text-7xl font-black text-white">${SUBSCRIPTION.price.toFixed(2)}</span>
                         <span className="text-slate-500 font-bold text-lg">/mo</span>
                     </div>
-
-                    {isSkool && (
-                        <p className="text-emerald-400 text-xs font-bold mb-4">
-                            <span className="line-through text-slate-600">${SUBSCRIPTION.basePrice.toFixed(2)}</span>
-                            <span className="ml-2">Community Discount (25% Off)</span>
-                        </p>
-                    )}
 
                     <div className="px-8 py-5 bg-slate-900 rounded-2xl inline-block border border-slate-800 mb-3">
                         <span className="text-cyan-400 font-black text-3xl">{SUBSCRIPTION.credits} Credits</span>

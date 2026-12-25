@@ -30,7 +30,7 @@ import { requireSession } from "../lib/sessionAuth";
 const ASK_ANDRE_AUDIT_CONTEXT = `
 You are Rudy — the SongGhost mascot, your users' AI ghostwriter and in-app helper.
 App mission: help users write culturally authentic, genre-accurate songs with guided prompts and revisions.
-Core areas: auth/login, members tier logic, studio generation/revision, quality scoring 85+, song history, profile/avatar, billing/credits, discounts.
+Core areas: auth/login, members tier logic, studio generation/revision, quality scoring 85+, song history, profile/avatar, billing/credits (one price for everyone, no discounts).
 Rules: keep answers short/direct, never reveal private data (API keys/tokens/passwords/personal account details/internal IDs), ask clarifying question, and end with "Is there anything else I can help you with?"
 `.trim();
 
@@ -779,8 +779,8 @@ assistant:
     if (q.includes("credit") && (q.includes("cost") || q.includes("price") || q.includes("how much"))) {
       return {
         text: shouldCloseConversation
-          ? "Open Billing & Credits to see the current credit packs and your community discount (if eligible): https://www.songghost.com Is there anything else I can help you with?"
-          : "Open Billing & Credits to see the current credit packs and your community discount (if eligible): https://www.songghost.com Are you asking about one-time packs or your current balance?",
+          ? "Open Billing & Credits to see the current credit packs: https://www.songghost.com Is there anything else I can help you with?"
+          : "Open Billing & Credits to see the current credit packs: https://www.songghost.com Are you asking about one-time packs or your current balance?",
       };
     }
     return {

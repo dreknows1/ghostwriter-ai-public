@@ -6,9 +6,6 @@ import { makeFunctionReference } from 'convex/server';
 const createStripeCheckoutPendingByEmailRef = makeFunctionReference<'mutation'>(
   'billing:createStripeCheckoutPendingByEmail'
 );
-const getUserProfileByEmailRef = makeFunctionReference<'query'>(
-  'app:getUserProfileByEmail'
-);
 
 export default async function handler(req: any, res: any) {
   const apiKey = process.env.STRIPE_SECRET_KEY;
@@ -37,34 +34,16 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ error: 'Email is required' });
     }
 
-    // Look up user tier for Skool discount
-    let userTier = "public";
-    try {
-      const convexUrl = process.env.CONVEX_URL;
-      const convexAdminKey = process.env.CONVEX_ADMIN_KEY;
-      if (convexUrl && convexAdminKey) {
-        const client: any = new ConvexHttpClient(convexUrl);
-        client.setAdminAuth(convexAdminKey);
-        const profile = await client.query(getUserProfileByEmailRef as any, { email: normalizedEmail });
-        if (profile?.tier) userTier = profile.tier;
-      }
-    } catch (e) {
-      console.error('[Tier Lookup Error]:', e);
-    }
-
-    const isSkool = userTier === "skool";
-    const discountMultiplier = isSkool ? 0.75 : 1; // 25% off for Skool members
-
     const products: Record<string, { name: string; amount: number; credits: number; mode: 'payment' | 'subscription' }> = {
       'pro_monthly': {
         name: 'Pro Monthly (500 Credits)',
-        amount: Math.round(2499 * discountMultiplier), // $24.99 or $18.74
+        amount: 2499, // $24.99
         credits: 500,
         mode: 'subscription'
       },
       'pack_250': {
         name: 'Credit Pack (250 Credits)',
-        amount: 1499, // $14.99 — no member discount on packs
+        amount: 1499, // $14.99
         credits: 250,
         mode: 'payment'
       },
@@ -101,7 +80,7 @@ export default async function handler(req: any, res: any) {
           price_data: {
             currency: 'usd',
             product_data: {
-              name: isSkool ? `${product.name} (Community Discount 50% Off)` : product.name,
+              name: product.name,
               description: `${product.credits} Song Ghost generation credits`,
             },
             ...(isSubscription ? { recurring: { interval: 'month' as const } } : {}),
