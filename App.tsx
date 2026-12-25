@@ -1630,13 +1630,14 @@ export const App: React.FC = () => {
                 onSave={handleSave}
                 onAutoSaveArt={handleAutoSaveArt}
                 onResizePrompt={async () => {}}
-                onGenerateArt={async (t, p, aspectRatio) => generateAlbumArt(
+                onGenerateArt={async (t, p, aspectRatio, lyrics) => generateAlbumArt(
                   t,
                   p,
                   `${inputs.artStyle || 'Realism'}`,
                   aspectRatio,
                   `${session?.user?.email || ''}`,
-                  headerAvatarUrl || undefined
+                  headerAvatarUrl || undefined,
+                  { lyrics, creativeDirection: inputs.creativeDirection }
                 )}
                 onGenerateSocial={async (t, l) => generateSocialPack(t, l, `${session?.user?.email || ''}`)}
                 onTranslate={(txt, lang) => translateLyrics(txt, lang, `${session?.user?.email || ''}`)}

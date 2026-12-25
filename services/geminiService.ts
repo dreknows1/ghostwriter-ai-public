@@ -275,7 +275,8 @@ export async function generateAlbumArt(
   style: string,
   aspectRatio: "9:16" | "1:1" | "16:9",
   email: string,
-  avatarUrl?: string
+  avatarUrl?: string,
+  story: { lyrics?: string; creativeDirection?: string } = {}
 ): Promise<string> {
   const result = await callAI<{ imageDataUrl: string }>("generateAlbumArt", email, {
     songTitle,
@@ -283,6 +284,8 @@ export async function generateAlbumArt(
     style,
     aspectRatio,
     avatarUrl,
+    lyrics: story.lyrics,
+    creativeDirection: story.creativeDirection,
     generationKey: newGenerationKey(),
   });
   if (!result.imageDataUrl) throw new Error("Image generation failed");

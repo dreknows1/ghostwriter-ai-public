@@ -23,6 +23,7 @@ import { dropWorkingNotes, polishSong } from "./engine/editor";
 import { addMelodyToSound, melodyForWriter, planMelody, type MelodyPlan } from "./engine/melody";
 import { landRoom } from "./engine/landing";
 import { askOpenAI, DRAFT_TIME_LIMIT_MS, streamOpenAI, writerModel } from "./models";
+import { coverImagePrompt, coverScenePrompt, hasStory, readCoverSong, type CoverSong } from "./coverArt";
 import { applyCors, handlePreflight } from "../lib/cors";
 import { requireSession } from "../lib/sessionAuth";
 
@@ -643,43 +644,44 @@ Return ONLY this exact bullet template:
   return text;
 }
 
-/**
- * Build a genre truth paragraph — readable prose from guide data, not imperative lists.
- * Reads like music criticism, not a checklist.
- */
+/** The moment the cover should show. Empty on any failure, so a cover is still made. */
+async function planCoverScene(song: CoverSong): Promise<string> {
+  if (!hasStory(song)) return "";
+  try {
+    return (await openAIResponses(coverScenePrompt(song))).trim().slice(0, 1_500);
+  } catch (error: any) {
+    console.error("Cover scene step failed, using the lyrics directly:", error?.message);
+    return "";
+  }
+}
+
 async function generateAlbumArt(payload: any) {
-  const { songTitle, sunoPrompt, style, aspectRatio, avatarUrl } = payload || {};
+  const { aspectRatio, avatarUrl } = payload || {};
   const ratio: "9:16" | "1:1" | "16:9" = aspectRatio === "1:1" || aspectRatio === "16:9" ? aspectRatio : "9:16";
-  const stylePrompt = getStylePrompt(style);
-  const prompt = `
-Create a professional album cover image.
-Title: ${songTitle || "Untitled"}
-Style: ${style || "Realism"}
-Vibe: ${(sunoPrompt || "").slice(0, 200)}
-Aspect ratio: ${ratio}
-The song context dictates the visual theme, scene, color, mood, styling, and composition.
-No watermark, no logo, no extra text.
-${stylePrompt}
-`.trim();
+  const style = payload?.style || "Realism";
+  const song = readCoverSong(payload);
 
-  const avatarBlob = await getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || ""));
+  const [scene, avatar] = await Promise.all([
+    planCoverScene(song),
+    getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || "")).then(async (blob) =>
+      blob ? { blob, profile: await describeAvatarForPrompt(blob) } : null
+    ),
+  ]);
+  const prompt = coverImagePrompt(song, scene, style, ratio, getStylePrompt(style));
+  if (!avatar) return { imageDataUrl: await geminiGenerateImage(prompt, ratio) };
 
-  if (avatarBlob) {
-    const avatarProfile = await describeAvatarForPrompt(avatarBlob);
-    const avatarGuidedPrompt = `${prompt}
+  const avatarGuidedPrompt = `${prompt}
 Avatar identity profile (strictly preserve):
-${avatarProfile}
+${avatar.profile}
 
 Primary subject guidance:
-- Use the same person identity as the user's avatar.
+- The main person in the scene is the person in the attached photo.
 - Preserve facial structure, complexion/undertone, and any visible body build characteristics.
 - Match hair, eye details, and distinctive features from avatar profile.
+- Use the photo only for who they are. Take the pose, clothing, expression and place from the scene, not from the photo.
 - If source avatar is portrait-only, avoid inventing conflicting body traits.
 - Keep styling tasteful and non-suggestive for mainstream album artwork.`;
-    return { imageDataUrl: await geminiGenerateImage(avatarGuidedPrompt, ratio, avatarBlob) };
-  }
-
-  return { imageDataUrl: await geminiGenerateImage(prompt, ratio) };
+  return { imageDataUrl: await geminiGenerateImage(avatarGuidedPrompt, ratio, avatar.blob) };
 }
 
 async function generateSocialPack(payload: any) {

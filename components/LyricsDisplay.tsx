@@ -18,7 +18,7 @@ interface LyricsDisplayProps {
   onSave: (title: string, prompt: string, lyrics: string, albumArt?: string, socialPack?: SocialPack) => Promise<void>;
   onAutoSaveArt?: (title: string, prompt: string, lyrics: string, albumArt?: string) => Promise<void>;
   onResizePrompt: (currentPrompt: string, action: 'shorten' | 'lengthen') => Promise<void>;
-  onGenerateArt: (title: string, prompt: string, aspectRatio: "9:16" | "1:1" | "16:9") => Promise<string>;
+  onGenerateArt: (title: string, prompt: string, aspectRatio: "9:16" | "1:1" | "16:9", lyrics: string) => Promise<string>;
   onGenerateSocial: (title: string, lyrics: string) => Promise<SocialPack>;
   onTranslate: (text: string, lang: string) => Promise<string>;
   refreshCredits?: () => Promise<void>;
@@ -217,7 +217,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
     if (!canAfford) { toast('Insufficient credits for artwork.', 'error'); return; }
     setIsGeneratingArt(true);
     try {
-      const art = await onGenerateArt(parsed.title, parsed.prompt, artAspect);
+      const art = await onGenerateArt(parsed.title, parsed.prompt, artAspect, parsed.lyrics);
       if (art) {
         onAlbumArtChange(art);
         if (onAutoSaveArt) {
