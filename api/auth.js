@@ -205,6 +205,7 @@ function requireSession(req, res) {
 // server/auth.ts
 var getUserByEmailRef = makeFunctionReference("users:getUserByEmail");
 var upsertUserCredentialsRef = makeFunctionReference("users:upsertUserCredentials");
+var setPasswordForExistingUserRef = makeFunctionReference("users:setPasswordForExistingUser");
 var claimReferralCodeByEmailRef = makeFunctionReference("app:claimReferralCodeByEmail");
 var isSkoolMemberByEmailRef = makeFunctionReference("app:isSkoolMemberByEmail");
 var setProfileTierRef = makeFunctionReference("app:setProfileTier");
@@ -214,7 +215,8 @@ var dbRefs = {
   getUserProfileByEmail: { mode: "query", ref: makeFunctionReference("app:getUserProfileByEmail") },
   upsertUserProfileByEmail: { mode: "mutation", ref: makeFunctionReference("app:upsertUserProfileByEmail") },
   getCreditsByEmail: { mode: "mutation", ref: makeFunctionReference("app:getCreditsByEmail") },
-  spendCreditsByEmail: { mode: "mutation", ref: makeFunctionReference("app:spendCreditsByEmail") },
+  // NOTE: spendCreditsByEmail is deliberately NOT client-reachable. /api/ai and the
+  // profile mutation charge on the server; a browser charge on top billed twice.
   getSongsByEmail: { mode: "query", ref: makeFunctionReference("app:getSongsByEmail") },
   getSongCountByEmail: { mode: "query", ref: makeFunctionReference("app:getSongCountByEmail") },
   saveSongByEmail: { mode: "mutation", ref: makeFunctionReference("app:saveSongByEmail") },
@@ -540,14 +542,17 @@ async function handler(req, res) {
       }
       const salt = randomBytes2(16).toString("hex");
       const passwordHash = hashPassword(newPassword, salt);
-      const user = await client2.mutation(upsertUserCredentialsRef, {
+      const user = await client2.mutation(setPasswordForExistingUserRef, {
         email: tokenEmail,
         passwordHash,
         passwordSalt: salt
       });
+      if (!user?._id) {
+        return res.status(401).json({ error: "This link is invalid or has expired. Please request a new one." });
+      }
       await enforceSkoolTierIfEligible(client2, tokenEmail);
       return res.status(200).json({
-        session: { user: { id: user?._id || `user_${tokenEmail}`, email: tokenEmail } },
+        session: { user: { id: user._id, email: tokenEmail } },
         sessionToken: mintSessionForEmail(tokenEmail)
       });
     }

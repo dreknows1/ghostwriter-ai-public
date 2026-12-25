@@ -6,7 +6,7 @@ import { SocialPack, SongInputs } from '../types';
 import { editSong, newMusic } from '../services/geminiService';
 import MetaTagLibrary from './MetaTagLibrary';
 import { toast, promptDialog } from './Feedback';
-import { hasEnoughCredits, deductCredits, COSTS } from '../services/creditService';
+import { hasEnoughCredits, COSTS } from '../services/creditService';
 
 interface LyricsDisplayProps {
   song: string;
@@ -187,7 +187,6 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
       if (res) { 
           addToHistory(res); 
           setQuickEditInput(''); 
-          await deductCredits(email, COSTS.EDIT_SONG, "song_edit");
           if (refreshCredits) await refreshCredits();
       }
     } catch (e) { console.error(e); } finally { setIsQuickEditing(false); }
@@ -228,7 +227,6 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
             console.error("Auto-save artwork failed:", saveError);
           }
         }
-        await deductCredits(email, COSTS.GENERATE_ART, "art_generation");
         if (refreshCredits) await refreshCredits();
       }
     } catch (e: any) {

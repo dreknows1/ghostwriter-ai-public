@@ -110,7 +110,8 @@ var refs = {
   getUserProfileByEmail: { mode: "query", ref: makeFunctionReference("app:getUserProfileByEmail") },
   upsertUserProfileByEmail: { mode: "mutation", ref: makeFunctionReference("app:upsertUserProfileByEmail") },
   getCreditsByEmail: { mode: "mutation", ref: makeFunctionReference("app:getCreditsByEmail") },
-  spendCreditsByEmail: { mode: "mutation", ref: makeFunctionReference("app:spendCreditsByEmail") },
+  // NOTE: spendCreditsByEmail is deliberately NOT client-reachable. /api/ai and the
+  // profile mutation charge on the server; a browser charge on top billed twice.
   getSongsByEmail: { mode: "query", ref: makeFunctionReference("app:getSongsByEmail") },
   getSongCountByEmail: { mode: "query", ref: makeFunctionReference("app:getSongCountByEmail") },
   saveSongByEmail: { mode: "mutation", ref: makeFunctionReference("app:saveSongByEmail") },

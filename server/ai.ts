@@ -361,12 +361,19 @@ function resolveGenerationKey(raw: unknown): string {
   return typeof rand === "string" ? `srv_${rand}` : `srv_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
-type SpendResult = { ok: boolean; charged: boolean; available: number };
+type SpendResult = {
+  ok: boolean;
+  /** This request sits on a charged key, so its failure must be reported for a refund. */
+  refundable: boolean;
+  /** The key was already used up or belongs to a different request. */
+  keyRejected: boolean;
+  available: number;
+};
 
 /**
  * Charge for a generation BEFORE the LLM call. Fails CLOSED (503) when Convex
  * isn't configured — never an open door to free generation. Returns ok:false
- * only for a genuine insufficient-credits rejection (→ HTTP 402).
+ * for insufficient credits (→ HTTP 402) or a used-up key (→ HTTP 409).
  */
 async function spendCreditsForRequest(email: string, amount: number, key: string, reason: string): Promise<SpendResult> {
   const client = convexAdminClient();
@@ -384,12 +391,13 @@ async function spendCreditsForRequest(email: string, amount: number, key: string
   });
   return {
     ok: !!result?.ok,
-    charged: !!result?.charged,
+    refundable: !!result?.ok && (!!result?.charged || result?.reason === "duplicate_key"),
+    keyRejected: result?.reason === "key_rejected",
     available: Number(result?.available ?? result?.total ?? 0),
   };
 }
 
-/** Best-effort refund of a keyed charge when generation fails. Non-fatal. */
+/** Report a failed generation so its charge can be returned. Best-effort, non-fatal. */
 async function refundCreditsForRequest(email: string, key: string, reason: string): Promise<void> {
   try {
     const client = convexAdminClient();
@@ -1408,7 +1416,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // catch-all can refund a charge whose generation then threw.
   let spendCost = 0;
   let genKey = "";
-  let charged = false;
+  let refundable = false;
 
   try {
     const { action, payload } = (req.body || {}) as {
@@ -1428,6 +1436,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     genKey = resolveGenerationKey(payload?.generationKey);
     if (spendCost > 0) {
       const spend = await spendCreditsForRequest(String(email), spendCost, genKey, `ai_${action}`);
+      if (spend.keyRejected) {
+        return res.status(409).json({
+          error: "That request was already used. Please start again.",
+          code: "generation_key_used",
+        });
+      }
       if (!spend.ok) {
         return res.status(402).json({
           error: "You're out of credits. Add more to keep the hooks coming.",
@@ -1435,7 +1449,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           available: spend.available,
         });
       }
-      charged = spend.charged;
+      refundable = spend.refundable;
     }
 
     requestRequiresUserGeminiKey =
@@ -1453,7 +1467,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (wantsV3) {
           if (payload?.stream) {
             const r = await streamSongV3(payload, res);
-            if (!r.ok && charged) await refundCreditsForRequest(String(email), genKey, "generation_failed");
+            if (!r.ok && refundable) await refundCreditsForRequest(String(email), genKey, "generation_failed");
             return;
           }
           try {
@@ -1464,7 +1478,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
         if (payload?.stream) {
           const r = await streamSongInterim(payload, res);
-          if (!r.ok && charged) await refundCreditsForRequest(String(email), genKey, "generation_failed");
+          if (!r.ok && refundable) await refundCreditsForRequest(String(email), genKey, "generation_failed");
           return;
         }
         return res.status(200).json(await generateSongInterim(payload));
@@ -1507,9 +1521,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       reasons: error?.reasons,
     });
     // A non-stream generation threw AFTER we charged (creative refusal, engine
-    // failure, provider error) — refund so the user isn't billed for a song
-    // they never got. Idempotent + best-effort; only refunds our own charge.
-    if (spendCost > 0 && charged) {
+    // failure, provider error) — report it so the user isn't billed for a song
+    // they never got. The credits return once every request on the key has failed.
+    if (spendCost > 0 && refundable) {
       await refundCreditsForRequest(String(email), genKey, "generation_failed");
     }
     const status = Number.isInteger(error?.status) ? error.status : 500;

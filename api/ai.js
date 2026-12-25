@@ -22750,7 +22750,8 @@ async function spendCreditsForRequest(email, amount, key, reason) {
   });
   return {
     ok: !!result?.ok,
-    charged: !!result?.charged,
+    refundable: !!result?.ok && (!!result?.charged || result?.reason === "duplicate_key"),
+    keyRejected: result?.reason === "key_rejected",
     available: Number(result?.available ?? result?.total ?? 0)
   };
 }
@@ -23626,7 +23627,7 @@ async function handler(req, res) {
   const email = session.email;
   let spendCost = 0;
   let genKey = "";
-  let charged = false;
+  let refundable = false;
   try {
     const { action, payload } = req.body || {};
     if (!action) return res.status(400).json({ error: "Missing action" });
@@ -23634,6 +23635,12 @@ async function handler(req, res) {
     genKey = resolveGenerationKey(payload?.generationKey);
     if (spendCost > 0) {
       const spend = await spendCreditsForRequest(String(email), spendCost, genKey, `ai_${action}`);
+      if (spend.keyRejected) {
+        return res.status(409).json({
+          error: "That request was already used. Please start again.",
+          code: "generation_key_used"
+        });
+      }
       if (!spend.ok) {
         return res.status(402).json({
           error: "You're out of credits. Add more to keep the hooks coming.",
@@ -23641,7 +23648,7 @@ async function handler(req, res) {
           available: spend.available
         });
       }
-      charged = spend.charged;
+      refundable = spend.refundable;
     }
     requestRequiresUserGeminiKey = action === "askAndre" ? false : await shouldRequireUserGeminiKey(String(email || ""));
     requestGeminiTextApiKey = String(payload?.userGeminiApiKey || req.headers["x-gemini-api-key"] || "").trim() || null;
@@ -23651,7 +23658,7 @@ async function handler(req, res) {
         if (wantsV3) {
           if (payload?.stream) {
             const r = await streamSongV3(payload, res);
-            if (!r.ok && charged) await refundCreditsForRequest(String(email), genKey, "generation_failed");
+            if (!r.ok && refundable) await refundCreditsForRequest(String(email), genKey, "generation_failed");
             return;
           }
           try {
@@ -23662,7 +23669,7 @@ async function handler(req, res) {
         }
         if (payload?.stream) {
           const r = await streamSongInterim(payload, res);
-          if (!r.ok && charged) await refundCreditsForRequest(String(email), genKey, "generation_failed");
+          if (!r.ok && refundable) await refundCreditsForRequest(String(email), genKey, "generation_failed");
           return;
         }
         return res.status(200).json(await generateSongInterim(payload));
@@ -23701,7 +23708,7 @@ async function handler(req, res) {
       details: error?.details,
       reasons: error?.reasons
     });
-    if (spendCost > 0 && charged) {
+    if (spendCost > 0 && refundable) {
       await refundCreditsForRequest(String(email), genKey, "generation_failed");
     }
     const status = Number.isInteger(error?.status) ? error.status : 500;

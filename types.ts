@@ -66,7 +66,9 @@ export interface UserProfile {
   bio?: string;
   preferred_vibe?: string;
   preferred_art_style?: string; // New field for art style preference
-  credits: number;
+  credits: number; // monthly allowance only — use credits_total for the balance
+  pack_credits?: number; // purchased credits, never reset
+  credits_total?: number;
   last_reset_date?: string; // ISO String for monthly reset tracking
   tier?: 'public' | 'skool' | string;
 }

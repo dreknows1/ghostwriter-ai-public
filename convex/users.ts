@@ -68,6 +68,36 @@ export const upsertUserCredentials = internalMutation({
   },
 });
 
+/**
+ * Set the password on an EXISTING account. Kept apart from upsertUserCredentials,
+ * which must never touch an existing user's password (H1). The only caller is
+ * /api/auth "set-password", after it has verified and consumed a one-time emailed
+ * link. Never creates an account: returns null when there isn't one.
+ */
+export const setPasswordForExistingUser = internalMutation({
+  args: {
+    email: v.string(),
+    passwordHash: v.string(),
+    passwordSalt: v.string(),
+  },
+  handler: async (ctx: any, args: any) => {
+    if (!args.passwordHash || !args.passwordSalt) throw new Error("Missing password credentials");
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("by_email", (q: any) => q.eq("email", args.email.toLowerCase().trim()))
+      .first();
+    if (!existing) return null;
+
+    await ctx.db.patch(existing._id, {
+      passwordHash: args.passwordHash,
+      passwordSalt: args.passwordSalt,
+      updatedAt: Date.now(),
+      isActive: true,
+    });
+    return { _id: existing._id, email: existing.email };
+  },
+});
+
 export const getUserByEmail = internalQuery({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
