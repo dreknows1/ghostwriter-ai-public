@@ -204,18 +204,32 @@ describe("failed work is refunded exactly once", () => {
 });
 
 describe("avatar", () => {
-  it("costs 100 once, and reports the full balance", async () => {
-    h.convex.addUser(ALICE, { credits: 25, packCredits: 250 });
+  const save = async () => {
     const headers = { authorization: `Bearer ${mintSessionToken({ email: ALICE, secret: SECRET })}` };
-    const save = async () => {
-      const res = makeRes();
-      await authHandler(
-        { method: "POST", headers, body: { action: "db", dbAction: "upsertUserProfileByEmail", payload: { avatar_url: "data:image/jpeg;base64,xx" } } } as any,
-        res
-      );
-      return res.body.data;
-    };
+    const res = makeRes();
+    await authHandler(
+      { method: "POST", headers, body: { action: "db", dbAction: "upsertUserProfileByEmail", payload: { display_name: "Al", avatar_url: "data:image/jpeg;base64,xx" } } } as any,
+      res
+    );
+    return res.body.data;
+  };
+
+  it.each(["public", "skool"])("costs a %s account 100 once, and reports the full balance", async (tier) => {
+    h.convex.addUser(ALICE, { tier, credits: 25, packCredits: 250 });
     expect(await save()).toMatchObject({ avatarCharged: true, credits: 0, pack_credits: 175, credits_total: 175 });
     expect(await save()).toMatchObject({ avatarCharged: false, credits_total: 175 });
+  });
+
+  it("a member without 100 credits keeps their credits and saves the rest of the profile", async () => {
+    h.convex.addUser(ALICE, { tier: "skool", credits: 25 });
+    expect(await save()).toMatchObject({ avatarCharged: false, avatarRejected: true, credits_total: 25 });
+    expect(h.convex.profile(ALICE).avatarUrl).toBeUndefined();
+    expect(h.convex.profile(ALICE).displayName).toBe("Al");
+  });
+
+  it("a member who already has a picture can change it for free", async () => {
+    h.convex.addUser(ALICE, { tier: "skool", credits: 25, avatarUrl: "data:image/jpeg;base64,old" });
+    expect(await save()).toMatchObject({ avatarCharged: false, avatarRejected: false, credits_total: 25 });
+    expect(h.convex.profile(ALICE).avatarUrl).toBe("data:image/jpeg;base64,xx");
   });
 });

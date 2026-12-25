@@ -173,9 +173,8 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                 ctx?.drawImage(img, 0, 0, width, height);
                 const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
                 if (dataUrl && dataUrl.length > 100) {
-                    const isMember = (profile?.tier || '').toLowerCase() === 'skool';
                     const alreadyHasAvatar = !!(profile?.avatar_url || editData.avatar_url);
-                    if (!isMember && !alreadyHasAvatar) {
+                    if (!alreadyHasAvatar) {
                         const canAfford = await hasEnoughCredits(email, COSTS.CREATE_AVATAR);
                         if (!canAfford) {
                             toast(`Insufficient credits — creating an avatar costs ${COSTS.CREATE_AVATAR} credits.`, { kind: 'error', actionLabel: 'Buy credits', onAction: onBuyCredits });
@@ -183,7 +182,7 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                         }
                     }
                     setEditData(prev => ({...prev, avatar_url: dataUrl}));
-                    const msg = isMember ? 'Avatar updated. Free for members.' : alreadyHasAvatar ? 'Avatar updated.' : `Avatar ready. Save your profile to apply it (${COSTS.CREATE_AVATAR} credits).`;
+                    const msg = alreadyHasAvatar ? 'Avatar updated.' : `Avatar ready. Save your profile to apply it (${COSTS.CREATE_AVATAR} credits).`;
                     toast(msg, 'success');
                 }
             }
@@ -404,7 +403,7 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                                             onChange={handleAvatarUpload}
                                             className="w-full bg-[#161030] border border-slate-800 p-3 rounded-2xl text-sm text-slate-300 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-black file:uppercase file:bg-slate-800 file:text-white hover:file:bg-slate-700 cursor-pointer"
                                          />
-                                            <p className="mt-3 text-xs text-slate-500 uppercase tracking-widest leading-relaxed">Upload artist persona (JPG/PNG). Used as reference for session art. Max 512px. {(profile?.tier || '').toLowerCase() === 'skool' ? 'Free for Members.' : `Cost: ${COSTS.CREATE_AVATAR} credits.`}</p>
+                                            <p className="mt-3 text-xs text-slate-500 uppercase tracking-widest leading-relaxed">Upload artist persona (JPG/PNG). Used as reference for session art. Max 512px. Cost: {COSTS.CREATE_AVATAR} credits.</p>
                                         </div>
                                     </div>
                                 </div>

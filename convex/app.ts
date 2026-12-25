@@ -190,7 +190,7 @@ export const upsertUserProfileByEmail = internalMutation({
 
     // ── Server-authoritative avatar-creation charge ────────────────────────────
     // The client no longer deducts for the avatar (that was client-trust). The
-    // FIRST time a non-owner, non-member sets an avatar (empty→present) we charge
+    // FIRST time a non-owner sets an avatar (empty→present) we charge
     // CREATE_AVATAR here. State-based idempotency: once an avatar is on file a
     // re-save never re-charges. Insufficient balance ⇒ persist the OTHER fields
     // but leave the avatar unset and flag the client to route to the paywall.
@@ -204,7 +204,6 @@ export const upsertUserProfileByEmail = internalMutation({
         hadAvatar: !!prevAvatar,
         addingAvatar: !!nextAvatar,
         isOwner: isOwnerEmail(email),
-        isSkool: String(profile.tier || "").toLowerCase() === "skool",
       }
     );
 

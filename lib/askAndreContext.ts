@@ -12,7 +12,7 @@ Core product areas:
 - Song history: saved songs appear in user studio history and can be reopened.
 - Profile: display name, avatar upload/generation, style details.
 - Billing & credits: tier-based access, credits balance, and purchases. Everyone, members included, gets 25 free credits a month and pays the same prices; there are no discounts.
-- Member logic: members should map to member tier by email and receive member benefits.
+- Member logic: members map to the member tier by email. They get the same free credits, prices and credit costs as everyone else.
 
 Important behavior rules for support answers:
 - Keep answers short, direct, practical.
