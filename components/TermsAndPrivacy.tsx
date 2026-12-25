@@ -79,7 +79,8 @@ const TermsAndPrivacy: React.FC<TermsAndPrivacyProps> = ({ onBack }) => {
                 <strong className="text-white block mb-2 uppercase tracking-wide text-xs">2. Third-Party Services</strong>
                 <p className="mb-2">We utilize trusted third-party providers:</p>
                 <ul className="list-none space-y-2 pl-2">
-                    <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-slate-600"></div> Google Gemini (AI Logic)</li>
+                    <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-slate-600"></div> OpenAI (Lyrics & Cover Art, including your profile picture when it is used in a cover)</li>
+                    <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-slate-600"></div> Google Gemini (Backup AI for Text)</li>
                     <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-slate-600"></div> Convex / Managed Database (App Data)</li>
                     <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-slate-600"></div> Stripe (Billing & Payments)</li>
                     <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-slate-600"></div> Vercel (Hosting)</li>

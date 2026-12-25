@@ -16,7 +16,7 @@ Prerequisites: Node.js 20+
    - `OPENAI_API_KEY`
    - `OPENAI_TEXT_MODEL` (the songwriting model; default: `gpt-6.2-sol`. Run `npm run compare:models` before changing it)
    - `GEMINI_API_KEY` (cover art, and the backup writer)
-   - `GEMINI_IMAGE_MODEL` (default: `gemini-3-pro-image`)
+   - `OPENAI_IMAGE_MODEL` (default: `gpt-image-2.6-sunburst`)
    - `CONVEX_URL` (for Convex client/server integration)
    - `CONVEX_ADMIN_KEY` (server-only, for webhook mutation calls)
    - `STRIPE_PUBLISHABLE_KEY`

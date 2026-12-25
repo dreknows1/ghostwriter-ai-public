@@ -20196,11 +20196,11 @@ Rendering, in any room, protects three things. The space: beat one stays open an
 };
 
 // server/engine/landing.ts
-function squash(text) {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+function squash(text2) {
+  return text2.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
-function scanNorm(text) {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function scanNorm(text2) {
+  return text2.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 function containsPhrase(haystackScan, phraseScan) {
   if (!phraseScan) return false;
@@ -20262,12 +20262,12 @@ function decadeWord(token) {
   const match = /^(?:19|20)?([2-9]0)s$/.exec(token);
   return match ? DECADE_WORDS[match[1] + "s"] : void 0;
 }
-function spellingVariants(text) {
+function spellingVariants(text2) {
   const variants = /* @__PURE__ */ new Set();
-  variants.add(scanNorm(text));
-  if (text.includes("&")) {
-    variants.add(scanNorm(text.replace(/&/g, "n")));
-    variants.add(scanNorm(text.replace(/&/g, " and ")));
+  variants.add(scanNorm(text2));
+  if (text2.includes("&")) {
+    variants.add(scanNorm(text2.replace(/&/g, "n")));
+    variants.add(scanNorm(text2.replace(/&/g, " and ")));
   }
   for (const v of [...variants]) {
     const words = v.split(" ");
@@ -20409,11 +20409,11 @@ function describeLanding(landing, pack) {
 }
 
 // server/engine/cliche.ts
-function fold(text) {
-  return String(text || "").toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'").replace(/œ/g, "oe").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function fold(text2) {
+  return String(text2 || "").toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'").replace(/œ/g, "oe").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
-function foldedWords(text) {
-  return (fold(text).match(/[a-z']+/g) || []).map((w) => w.replace(/'/g, "")).filter(Boolean);
+function foldedWords(text2) {
+  return (fold(text2).match(/[a-z']+/g) || []).map((w) => w.replace(/'/g, "")).filter(Boolean);
 }
 var STOCK_IDEAS = [
   {
@@ -20686,14 +20686,14 @@ function storyOwns(match, pattern, foldedStory, storyStems) {
   return content.length > 0 && content.every((w) => storyStems.has(w.slice(0, 5)));
 }
 function stockIdeasIn(line, story = "", opts = {}) {
-  const text = fold(line);
+  const text2 = fold(line);
   const foldedStory = fold(story);
   const storyStems = new Set((foldedStory.match(/[a-z]+/g) || []).map((w) => w.slice(0, 5)));
   const hits = [];
   for (const idea of STOCK_IDEAS) {
     if (opts.sacred && idea.sacredOk) continue;
     for (const pattern of idea.patterns) {
-      const m = text.match(pattern);
+      const m = text2.match(pattern);
       if (!m) continue;
       if (storyOwns(m[0], pattern, foldedStory, storyStems)) continue;
       hits.push({ line: line.trim(), id: idea.id, label: idea.label });
@@ -20711,8 +20711,8 @@ function distinctIdeas(hits) {
 var ORDINARY_USES = {
   "my best": /^ (friend|friends|man|mate|shirt|dress|suit|shoes|jacket|coat)\b/
 };
-function bannedPhrasesIn(text, bannedPhrases, story = "") {
-  const body = fold(text);
+function bannedPhrasesIn(text2, bannedPhrases, story = "") {
+  const body = fold(text2);
   const own = fold(story);
   return bannedPhrases.filter((phrase) => {
     const needle = fold(phrase).trim();
@@ -20741,8 +20741,8 @@ var MARKERS = {
   french: new Set("le les des une avec mon ma sa son que quand etait nous pour elle mais dans je tu est et du".split(" ")),
   portuguese: new Set("o os as uma com meu minha seu sua que quando era foi nos para ela mas como do da em nao".split(" "))
 };
-function guessLanguage(text) {
-  const words = foldedWords(text);
+function guessLanguage(text2) {
+  const words = foldedWords(text2);
   if (words.length < 4) return null;
   let best = null;
   let bestScore = 0;
@@ -20770,10 +20770,10 @@ function storyNames(story) {
   const names = /* @__PURE__ */ new Map();
   const re = /(^|[.!?:"“”\n]\s*|\s|[-–—(,'"“])(\p{Lu}[\p{L}\p{M}]+)/gu;
   let m;
-  const text = String(story || "");
-  while (m = re.exec(text)) {
+  const text2 = String(story || "");
+  while (m = re.exec(text2)) {
     re.lastIndex = m.index + m[0].length;
-    const opener = m.index === 0 || /[.!?:\n]\s*$/.test(text.slice(0, m.index + m[1].length));
+    const opener = m.index === 0 || /[.!?:\n]\s*$/.test(text2.slice(0, m.index + m[1].length));
     if (opener) continue;
     const key = fold(m[2]);
     if (key.length < 3 || NOT_NAMES.has(key)) continue;
@@ -20784,8 +20784,8 @@ function storyNames(story) {
 
 // server/engine/checks.ts
 var tokenize = foldedWords;
-function distinctTokens(text) {
-  return new Set(tokenize(text));
+function distinctTokens(text2) {
+  return new Set(tokenize(text2));
 }
 function overlapRatio(a, b) {
   const larger = Math.max(a.size, b.size);
@@ -21105,9 +21105,9 @@ var LEAK_TOKENS = [
   "step 1",
   "the brief"
 ];
-function contentWords(text) {
+function contentWords(text2) {
   const seen = /* @__PURE__ */ new Set();
-  for (const word of tokenize(text)) {
+  for (const word of tokenize(text2)) {
     if (!FUNCTION_WORDS.has(word)) seen.add(word);
   }
   return [...seen];
@@ -21487,16 +21487,16 @@ function runChecks(draft, opts) {
 }
 
 // server/engine/json.ts
-function parseFirstJson(text) {
-  const start = text.search(/[{[]/);
+function parseFirstJson(text2) {
+  const start = text2.search(/[{[]/);
   if (start === -1) throw new Error("no JSON found");
-  const open = text[start];
+  const open = text2[start];
   const close = open === "{" ? "}" : "]";
   let depth = 0;
   let inString = false;
   let escaped = false;
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
+  for (let i = start; i < text2.length; i++) {
+    const ch = text2[i];
     if (inString) {
       if (escaped) escaped = false;
       else if (ch === "\\") escaped = true;
@@ -21507,7 +21507,7 @@ function parseFirstJson(text) {
     else if (ch === open) depth++;
     else if (ch === close) {
       depth--;
-      if (depth === 0) return JSON.parse(text.slice(start, i + 1));
+      if (depth === 0) return JSON.parse(text2.slice(start, i + 1));
     }
   }
   throw new Error("unbalanced JSON");
@@ -21881,17 +21881,66 @@ async function withSafetyNet(model, job, messages, send) {
 async function askOpenAI(client, model, job, messages) {
   const response = await withSafetyNet(model, job, messages, (body) => client.chat.completions.create(body));
   const choice = response.choices?.[0];
-  const text = choice?.message?.content?.trim() || "";
-  if (!text) {
+  const text2 = choice?.message?.content?.trim() || "";
+  if (!text2) {
     throw Object.assign(new Error(`OpenAI text generation returned no text (${model}, ${choice?.finish_reason || "no reason given"}).`), {
       status: 502,
       code: "openai_no_text"
     });
   }
-  return text;
+  return text2;
 }
 async function streamOpenAI(client, model, job, messages) {
   return withSafetyNet(model, job, messages, (body) => client.chat.completions.create({ ...body, stream: true }));
+}
+var IMAGE_MODEL = "gpt-image-2.6-sunburst";
+var COVER_SIZE = { "9:16": "864x1536", "1:1": "1024x1024", "16:9": "1536x864" };
+var PHOTO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+var DRAW_LIMIT_MS = 15e4;
+var RETRY_WINDOW_MS = 4e4;
+async function drawCover(client, prompt, ratio, photo) {
+  const request = {
+    model: (process.env.OPENAI_IMAGE_MODEL || "").trim() || IMAGE_MODEL,
+    prompt,
+    size: COVER_SIZE[ratio],
+    quality: "high",
+    output_format: "jpeg",
+    output_compression: 80
+  };
+  const options = { timeout: DRAW_LIMIT_MS, maxRetries: 0 };
+  const draw = () => {
+    if (!photo) return client.images.generate(request, options);
+    const image = new File([photo], `person.${photo.type.split("/")[1]}`, { type: photo.type });
+    return client.images.edit({ ...request, image }, options);
+  };
+  const started = Date.now();
+  let result;
+  try {
+    result = await draw().catch((error) => {
+      const worthRetrying = error?.status === 429 || error?.status >= 500;
+      if (!worthRetrying || Date.now() - started > RETRY_WINDOW_MS) throw error;
+      return draw();
+    });
+  } catch (error) {
+    throw coverError(error);
+  }
+  const b64 = result?.data?.[0]?.b64_json;
+  if (!b64) throw coverError(new Error("OpenAI returned no image"));
+  return `data:image/jpeg;base64,${b64}`;
+}
+var canUsePhoto = (photo) => Boolean(photo && PHOTO_TYPES.includes(photo.type));
+function coverError(error) {
+  const blocked = error?.code === "moderation_blocked";
+  return Object.assign(
+    new Error(
+      blocked ? "The image safety check blocked this cover. Try again, or pick a different art style." : "We couldn't make your cover just now. Please try again in a minute."
+    ),
+    {
+      status: blocked ? 422 : 503,
+      code: blocked ? "cover_blocked" : "artwork_provider_unavailable",
+      details: `${error?.status || ""} ${error?.code || ""} ${error?.message || ""}`.trim()
+    }
+  );
 }
 
 // server/engine/pipeline.ts
@@ -22390,6 +22439,72 @@ async function runEngine(curriculum, inputs, generate, stage = () => {
   };
 }
 
+// server/coverArt.ts
+var text = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
+function readCoverSong(payload) {
+  return {
+    title: text(payload?.songTitle, 200) || "Untitled",
+    // Tags like [808 Drop] are directions for the music, not part of the story.
+    lyrics: text(payload?.lyrics, 2e4).replace(/\[[^\]\n]*\]/g, "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 6e3),
+    creativeDirection: text(payload?.creativeDirection, 2e3),
+    sunoPrompt: text(payload?.sunoPrompt, 200)
+  };
+}
+var hasStory = (song) => Boolean(song.lyrics || song.creativeDirection);
+function coverScenePrompt(song) {
+  return `
+You are an art director. Choose the picture for this song's cover.
+
+Title: ${song.title}
+What the songwriter asked for: ${song.creativeDirection || "(not given)"}
+Lyrics:
+${song.lyrics || "(not given)"}
+
+Work out what happens in this song: who is in it, what they want, and what changes. Then pick ONE moment that someone who knows the song would recognise at once.
+
+Rules:
+- Take the place, action and objects from the lyrics. Use at least two specific details from them. If the lyrics name few objects, choose everyday ones that show what is happening between the people.
+- Show the situation, not a portrait of a singer. No microphone, recording studio, headphones, instrument or stage unless the lyrics are about one.
+- One clear subject doing something, readable at thumbnail size. If someone else matters to the story, show them or a trace of them.
+- Let the feeling at the end of the song set the light, colour and expression.
+- No clich\xE9s such as broken hearts, wilting roses, rain on a window or a lone figure at sunset, unless the lyrics use them.
+- Keep it suitable for a public album cover, whatever the lyrics say: suggest sex, violence or drugs, never show them.
+- No writing in the scene: describe no signs, screens or letters that must be read.
+
+Reply with only this, under 120 words:
+Story: one sentence
+Scene: where, when, who, and what they are doing
+Details: the objects from the song that must be visible
+Mood: light, colours, expression
+`.trim();
+}
+function coverImagePrompt(song, scene, style, ratio, stylePrompt) {
+  const story = scene ? `Draw this moment from the song:
+${scene}` : hasStory(song) ? `Draw one specific moment from this song, using places and objects it mentions. These words are the story, not text to print:
+${`${song.creativeDirection}
+${song.lyrics}`.trim().slice(0, 1500)}` : `Mood of the music: ${song.sunoPrompt}`;
+  return `
+Create a professional album cover image.
+Title: ${song.title}
+Style: ${style}
+Aspect ratio: ${ratio}
+
+${story}
+
+The cover must tell this song's story at a glance. The scene decides the setting, action, clothing, light and colour.
+No microphone, recording studio, headphones or stage unless the scene above calls for one.
+The title is the only text allowed. No watermark, no logo, no lyrics, no other words.
+${stylePrompt}
+`.trim();
+}
+var PHOTO_GUIDANCE = `
+The attached photo shows the main person in the scene.
+- Keep them recognisable: same face, complexion, hair, eyes, build and distinctive features.
+- Use the photo only for who they are. Take the pose, clothing, expression and place from the scene, not from the photo.
+- If the photo shows only a face, don't invent conflicting body traits.
+- Keep styling tasteful and non-suggestive for mainstream album artwork.
+`.trim();
+
 // lib/cors.ts
 var CORS_ALLOWLIST = [
   "https://www.songghost.com",
@@ -22523,12 +22638,6 @@ function getGeminiApiKey() {
   if (!key) throw new Error("Missing GEMINI_API_KEY in environment");
   return key;
 }
-function getGeminiImageModel() {
-  return process.env.GEMINI_IMAGE_MODEL || "gemini-3-pro-image";
-}
-function getGeminiVisionModel() {
-  return process.env.GEMINI_VISION_MODEL || "gemini-3.5-flash-lite";
-}
 function getAnthropicApiKey() {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error("Missing ANTHROPIC_API_KEY in environment");
@@ -22565,14 +22674,14 @@ async function claudeGenerate(prompt, register) {
     system: getSongwriterSystemPrompt(register),
     messages: [{ role: "user", content: prompt }]
   });
-  const text = response.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
-  if (!text) {
+  const text2 = response.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
+  if (!text2) {
     throw Object.assign(new Error("Claude text generation returned no text."), {
       status: 502,
       code: "claude_no_text"
     });
   }
-  return text;
+  return text2;
 }
 async function generateDraft(prompt, register) {
   const llm = getDraftLLM();
@@ -22639,20 +22748,20 @@ var REFUSAL_PATTERNS = [
   /\bthis is where i stand\b/i,
   /\bit(?:'s| is) impossible\b/i
 ];
-function isCreativeRefusal(text) {
-  if (!text) return false;
-  if (text.trim() === "GENERATION_DECLINED" || text.trim().startsWith("GENERATION_DECLINED")) return true;
-  const lower = text.toLowerCase();
+function isCreativeRefusal(text2) {
+  if (!text2) return false;
+  if (text2.trim() === "GENERATION_DECLINED" || text2.trim().startsWith("GENERATION_DECLINED")) return true;
+  const lower = text2.toLowerCase();
   let hits = 0;
   for (const pattern of REFUSAL_PATTERNS) {
-    if (pattern.test(text)) {
+    if (pattern.test(text2)) {
       hits += 1;
       if (hits >= 2) return true;
     }
   }
-  if (/can(?:'t| not) (?:assist|fulfill|complete|comply|help|do)(?: with)? that request/i.test(text)) return true;
-  if (/i(?:'m| am) sorry,? but i can(?:'t| not)/i.test(text) && lower.includes("request")) return true;
-  const refusalRepeats = (text.match(/(?:can(?:'t| not) (?:assist|fulfill|complete|help)|i(?:'m| am) sorry)/gi) || []).length;
+  if (/can(?:'t| not) (?:assist|fulfill|complete|comply|help|do)(?: with)? that request/i.test(text2)) return true;
+  if (/i(?:'m| am) sorry,? but i can(?:'t| not)/i.test(text2) && lower.includes("request")) return true;
+  const refusalRepeats = (text2.match(/(?:can(?:'t| not) (?:assist|fulfill|complete|help)|i(?:'m| am) sorry)/gi) || []).length;
   if (refusalRepeats >= 3) return true;
   return false;
 }
@@ -22780,14 +22889,14 @@ async function openAIResponses(prompt) {
       model: geminiModel,
       contents: [{ text: prompt }]
     });
-    const text = typeof response?.text === "string" ? response.text : Array.isArray(response?.candidates?.[0]?.content?.parts) ? response.candidates[0].content.parts.map((part) => typeof part?.text === "string" ? part.text : "").join("\n").trim() : "";
-    if (!text) {
+    const text2 = typeof response?.text === "string" ? response.text : Array.isArray(response?.candidates?.[0]?.content?.parts) ? response.candidates[0].content.parts.map((part) => typeof part?.text === "string" ? part.text : "").join("\n").trim() : "";
+    if (!text2) {
       throw Object.assign(new Error("Gemini text generation returned no text."), {
         status: 502,
         code: "gemini_no_text"
       });
     }
-    return text;
+    return text2;
   } catch (error) {
     throw Object.assign(new Error("The writer is unavailable right now. Please try again in a minute."), {
       status: 502,
@@ -22839,143 +22948,32 @@ async function getAvatarBlob(avatarUrl, email) {
   }
   return getAvatarBlobByEmail(email);
 }
-async function geminiGenerateImage(prompt, aspectRatio = "9:16", referenceImage) {
-  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
-  const promptWithAspect = `${prompt}
-Target aspect ratio: ${aspectRatio}.`;
-  const contents = [{ text: promptWithAspect }];
-  if (referenceImage) {
-    const arrayBuffer = await referenceImage.arrayBuffer();
-    contents.push({
-      inlineData: {
-        mimeType: referenceImage.type || "image/png",
-        data: Buffer.from(arrayBuffer).toString("base64")
-      }
-    });
+var SCENE_LIMIT_MS = 4e4;
+async function planCoverScene(song) {
+  if (!hasStory(song)) return "";
+  try {
+    const client = new OpenAI({ apiKey: getOpenAIApiKey(), timeout: SCENE_LIMIT_MS, maxRetries: 0 });
+    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song) }])).slice(0, 1500);
+  } catch (error) {
+    console.error("Cover scene step failed, using the lyrics directly:", error?.message);
+    return "";
   }
-  const maxAttempts = Math.max(1, Number(process.env.GEMINI_IMAGE_RETRY_ATTEMPTS || 3));
-  const baseBackoffMs = Math.max(200, Number(process.env.GEMINI_IMAGE_RETRY_BASE_MS || 700));
-  let lastError = null;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      const response = await ai.models.generateContent({
-        model: getGeminiImageModel(),
-        contents,
-        config: {
-          responseModalities: ["TEXT", "IMAGE"]
-        }
-      });
-      const parts = Array.isArray(response?.parts) ? response.parts : Array.isArray(response?.candidates?.[0]?.content?.parts) ? response.candidates[0].content.parts : [];
-      const imagePart = parts.find((part) => part?.inlineData?.data);
-      const b64 = imagePart?.inlineData?.data;
-      if (!b64 || typeof b64 !== "string") {
-        throw Object.assign(new Error("Gemini image generation returned no base64 payload"), {
-          status: 502,
-          code: "gemini_no_image_payload"
-        });
-      }
-      return `data:image/png;base64,${b64}`;
-    } catch (error) {
-      lastError = error;
-      const text = `${error?.message || ""} ${error?.details || ""}`.toLowerCase();
-      const transient = text.includes("deadline expired") || text.includes("deadline exceeded") || text.includes("unavailable") || text.includes("503");
-      if (!transient || attempt >= maxAttempts) break;
-      const waitMs = baseBackoffMs * attempt;
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-    }
-  }
-  const errorText = `${lastError?.message || ""} ${lastError?.details || ""}`.toLowerCase();
-  const isTransientFailure = errorText.includes("deadline expired") || errorText.includes("deadline exceeded") || errorText.includes("unavailable") || errorText.includes("503");
-  if (isTransientFailure) {
-    throw Object.assign(
-      new Error("Artwork generation service is temporarily unavailable. Please retry in a few seconds."),
-      {
-        status: 503,
-        code: "artwork_provider_unavailable"
-      }
-    );
-  }
-  throw lastError || Object.assign(new Error("Artwork generation failed."), { status: 500, code: "artwork_failed" });
-}
-async function describeAvatarForPrompt(referenceImage) {
-  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
-  const arrayBuffer = await referenceImage.arrayBuffer();
-  const base64 = Buffer.from(arrayBuffer).toString("base64");
-  const response = await ai.models.generateContent({
-    model: getGeminiVisionModel(),
-    contents: [
-      {
-        text: `
-Analyze this avatar image and output a compact identity profile for image generation.
-Use only visible attributes. If unclear, write "not visible" rather than guessing.
-Return ONLY this exact bullet template:
-- Face shape:
-- Skin complexion and undertone:
-- Body type/build (if visible):
-- Apparent age range:
-- Gender presentation:
-- Hair style/color:
-- Eyes:
-- Distinctive facial features:
-- Typical framing in source image (headshot/half/full body):
-- Identity preservation notes:
-        `.trim()
-      },
-      {
-        inlineData: {
-          mimeType: referenceImage.type || "image/png",
-          data: base64
-        }
-      }
-    ]
-  });
-  const text = typeof response?.text === "string" ? response.text : Array.isArray(response?.candidates?.[0]?.content?.parts) ? response.candidates[0].content.parts.map((part) => typeof part?.text === "string" ? part.text : "").join("\n").trim() : "";
-  if (!text) {
-    return [
-      "- Face shape: preserve from avatar",
-      "- Skin complexion and undertone: preserve from avatar",
-      "- Body type/build (if visible): preserve from avatar",
-      "- Apparent age range: preserve from avatar",
-      "- Gender presentation: preserve from avatar",
-      "- Hair style/color: preserve from avatar",
-      "- Eyes: preserve from avatar",
-      "- Distinctive facial features: preserve from avatar",
-      "- Typical framing in source image (headshot/half/full body): preserve framing intent",
-      "- Identity preservation notes: keep same person identity across all outputs"
-    ].join("\n");
-  }
-  return text;
 }
 async function generateAlbumArt(payload) {
-  const { songTitle, sunoPrompt, style, aspectRatio, avatarUrl } = payload || {};
+  const { aspectRatio, avatarUrl } = payload || {};
   const ratio = aspectRatio === "1:1" || aspectRatio === "16:9" ? aspectRatio : "9:16";
-  const stylePrompt = getStylePrompt(style);
-  const prompt = `
-Create a professional album cover image.
-Title: ${songTitle || "Untitled"}
-Style: ${style || "Realism"}
-Vibe: ${(sunoPrompt || "").slice(0, 200)}
-Aspect ratio: ${ratio}
-The song context dictates the visual theme, scene, color, mood, styling, and composition.
-No watermark, no logo, no extra text.
-${stylePrompt}
-`.trim();
-  const avatarBlob = await getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || ""));
-  if (avatarBlob) {
-    const avatarProfile = await describeAvatarForPrompt(avatarBlob);
-    const avatarGuidedPrompt = `${prompt}
-Avatar identity profile (strictly preserve):
-${avatarProfile}
+  const style = payload?.style || "Realism";
+  const song = readCoverSong(payload);
+  const [scene, avatar] = await Promise.all([
+    planCoverScene(song),
+    getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || ""))
+  ]);
+  const photo = canUsePhoto(avatar) ? avatar : null;
+  if (avatar && !photo) console.error("Cover drawn without the profile picture, unsupported type:", avatar.type);
+  const prompt = coverImagePrompt(song, scene, style, ratio, getStylePrompt(style)) + (photo ? `
 
-Primary subject guidance:
-- Use the same person identity as the user's avatar.
-- Preserve facial structure, complexion/undertone, and any visible body build characteristics.
-- Match hair, eye details, and distinctive features from avatar profile.
-- If source avatar is portrait-only, avoid inventing conflicting body traits.
-- Keep styling tasteful and non-suggestive for mainstream album artwork.`;
-    return { imageDataUrl: await geminiGenerateImage(avatarGuidedPrompt, ratio, avatarBlob) };
-  }
-  return { imageDataUrl: await geminiGenerateImage(prompt, ratio) };
+${PHOTO_GUIDANCE}` : "");
+  return { imageDataUrl: await drawCover(new OpenAI({ apiKey: getOpenAIApiKey() }), prompt, ratio, photo) };
 }
 async function generateSocialPack(payload) {
   const { songTitle, lyrics } = payload || {};
@@ -23183,22 +23181,22 @@ async function finishLines(draft, inputs, story, keep = []) {
   }
 }
 async function finishInterimSong(draft, inputs, melody) {
-  const { text, swapped } = await finishLines(dropWorkingNotes(draft), inputs, engineStory(inputs));
+  const { text: text2, swapped } = await finishLines(dropWorkingNotes(draft), inputs, engineStory(inputs));
   return {
-    text: addMelodyToSound(text, melody.plan, { rap: melody.rap }).trim(),
+    text: addMelodyToSound(text2, melody.plan, { rap: melody.rap }).trim(),
     meta: { melody: melody.plan.signature, linesSwapped: swapped }
   };
 }
 async function generateSongInterim(payload) {
   const melody = melodyFor(payload?.inputs);
-  const text = await generateDraft(buildInterimSongPrompt(payload?.inputs, melody));
-  if (isCreativeRefusal(text)) {
+  const text2 = await generateDraft(buildInterimSongPrompt(payload?.inputs, melody));
+  if (isCreativeRefusal(text2)) {
     throw Object.assign(
       new Error("Song generation failed \u2014 try adjusting the story and generate again."),
       { status: 422, code: "creative_refusal" }
     );
   }
-  return finishInterimSong(text, payload?.inputs, melody);
+  return finishInterimSong(text2, payload?.inputs, melody);
 }
 async function streamSongInterim(payload, res) {
   res.writeHead(200, {
@@ -23287,12 +23285,12 @@ ${PERFORMANCE_TAGS_INSTRUCTION}
 
 SONG:
 ${original}`;
-  const text = await generateDraft(prompt);
-  if (isCreativeRefusal(text)) {
+  const text2 = await generateDraft(prompt);
+  if (isCreativeRefusal(text2)) {
     throw Object.assign(new Error("Revision failed \u2014 try rephrasing the instruction."), { status: 422, code: "creative_refusal" });
   }
   const known = [story, instruction, lyricLinesOf(original).join("\n")].filter(Boolean).join("\n\n");
-  const finished = await finishLines(text, inputs, known, lyricLinesOf(original));
+  const finished = await finishLines(text2, inputs, known, lyricLinesOf(original));
   return { text: finished.text };
 }
 async function newMusicForSong(payload) {
@@ -23384,16 +23382,16 @@ Title: ...
 
 PASTED CONTENT:
 ${source}`;
-  const text = await generateDraft(prompt);
-  if (isCreativeRefusal(text)) {
+  const text2 = await generateDraft(prompt);
+  if (isCreativeRefusal(text2)) {
     throw Object.assign(new Error("Import failed \u2014 try cleaning up the pasted text."), { status: 422, code: "creative_refusal" });
   }
-  return { text: (await finishImport(text, source, inputs)).text };
+  return { text: (await finishImport(text2, source, inputs)).text };
 }
-async function finishImport(text, source, inputs) {
+async function finishImport(text2, source, inputs) {
   const pasted = source.split(/\r?\n/);
   const story = [engineStory(inputs), source].filter(Boolean).join("\n\n");
-  return finishLines(text, inputs, story, pasted);
+  return finishLines(text2, inputs, story, pasted);
 }
 async function structureImportedSongV3(payload) {
   const source = pastedText(payload);
@@ -23428,11 +23426,11 @@ Title: ...
 
 PASTED CONTENT:
 ${source}`;
-  const text = await generateDraft(prompt);
-  if (isCreativeRefusal(text)) {
+  const text2 = await generateDraft(prompt);
+  if (isCreativeRefusal(text2)) {
     throw Object.assign(new Error("Import failed \u2014 try cleaning up the pasted text."), { status: 422, code: "creative_refusal" });
   }
-  const finished = await finishImport(text, source, inputs);
+  const finished = await finishImport(text2, source, inputs);
   return {
     text: finished.text,
     meta: {

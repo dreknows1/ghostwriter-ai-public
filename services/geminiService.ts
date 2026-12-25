@@ -32,7 +32,8 @@ async function callAI<T>(action: AIAction, email: string, payload: Record<string
   // Client-side safety timeout. The server pipeline budgets ~70s and hard-caps at 300s,
   // so 120s covers any valid generation while preventing an indefinite "GENERATING" hang
   // if the connection stalls. On timeout we throw before any credit is charged.
-  const REQUEST_TIMEOUT_MS = 120000;
+  // A cover is planned and then drawn, which can take up to about 230s.
+  const REQUEST_TIMEOUT_MS = action === "generateAlbumArt" ? 240000 : 120000;
   const sendRequest = async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -275,7 +276,8 @@ export async function generateAlbumArt(
   style: string,
   aspectRatio: "9:16" | "1:1" | "16:9",
   email: string,
-  avatarUrl?: string
+  avatarUrl?: string,
+  story: { lyrics?: string; creativeDirection?: string } = {}
 ): Promise<string> {
   const result = await callAI<{ imageDataUrl: string }>("generateAlbumArt", email, {
     songTitle,
@@ -283,6 +285,8 @@ export async function generateAlbumArt(
     style,
     aspectRatio,
     avatarUrl,
+    lyrics: story.lyrics,
+    creativeDirection: story.creativeDirection,
     generationKey: newGenerationKey(),
   });
   if (!result.imageDataUrl) throw new Error("Image generation failed");

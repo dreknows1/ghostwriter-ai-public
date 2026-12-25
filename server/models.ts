@@ -102,3 +102,68 @@ export async function streamOpenAI(
 ): Promise<AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>> {
   return withSafetyNet(model, job, messages, (body) => client.chat.completions.create({ ...body, stream: true }) as any);
 }
+
+/** Draws the covers. Sunburst is OpenAI's detailed model and the one it suggests for working
+ * from a photo; it costs the same as the faster Flare. OPENAI_IMAGE_MODEL overrides. */
+export const IMAGE_MODEL = "gpt-image-2.6-sunburst";
+
+export type CoverRatio = "9:16" | "1:1" | "16:9";
+// Kept modest on purpose: a cover is saved inside its song, and a saved song must stay under 1 MB.
+const COVER_SIZE: Record<CoverRatio, string> = { "9:16": "864x1536", "1:1": "1024x1024", "16:9": "1536x864" };
+const PHOTO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+// OpenAI says a hard picture can take two minutes. A second try is only made after a quick
+// failure, so the whole request ends before the browser stops waiting.
+const DRAW_LIMIT_MS = 150_000;
+const RETRY_WINDOW_MS = 40_000;
+
+/** One cover as a data URL. `photo` is the person who should appear in it. */
+export async function drawCover(client: OpenAI, prompt: string, ratio: CoverRatio, photo?: Blob | null): Promise<string> {
+  const request: any = {
+    model: (process.env.OPENAI_IMAGE_MODEL || "").trim() || IMAGE_MODEL,
+    prompt,
+    size: COVER_SIZE[ratio],
+    quality: "high",
+    output_format: "jpeg",
+    output_compression: 80,
+  };
+  const options = { timeout: DRAW_LIMIT_MS, maxRetries: 0 };
+  const draw = (): Promise<any> => {
+    if (!photo) return client.images.generate(request, options);
+    const image = new File([photo], `person.${photo.type.split("/")[1]}`, { type: photo.type });
+    return client.images.edit({ ...request, image }, options);
+  };
+  const started = Date.now();
+  let result: any;
+  try {
+    result = await draw().catch((error: any) => {
+      const worthRetrying = error?.status === 429 || error?.status >= 500;
+      if (!worthRetrying || Date.now() - started > RETRY_WINDOW_MS) throw error;
+      return draw();
+    });
+  } catch (error: any) {
+    throw coverError(error);
+  }
+  const b64 = result?.data?.[0]?.b64_json;
+  if (!b64) throw coverError(new Error("OpenAI returned no image"));
+  return `data:image/jpeg;base64,${b64}`;
+}
+
+export const canUsePhoto = (photo: Blob | null): photo is Blob => Boolean(photo && PHOTO_TYPES.includes(photo.type));
+
+/** Customers see a plain sentence; the real reason goes to the log. OpenAI's own status is not
+ * passed on, because a 401 about our key would look like the customer being signed out. */
+function coverError(error: any) {
+  const blocked = error?.code === "moderation_blocked";
+  return Object.assign(
+    new Error(
+      blocked
+        ? "The image safety check blocked this cover. Try again, or pick a different art style."
+        : "We couldn't make your cover just now. Please try again in a minute."
+    ),
+    {
+      status: blocked ? 422 : 503,
+      code: blocked ? "cover_blocked" : "artwork_provider_unavailable",
+      details: `${error?.status || ""} ${error?.code || ""} ${error?.message || ""}`.trim(),
+    }
+  );
+}

@@ -22,7 +22,8 @@ import { parseDraft } from "./engine/checks";
 import { dropWorkingNotes, polishSong } from "./engine/editor";
 import { addMelodyToSound, melodyForWriter, planMelody, type MelodyPlan } from "./engine/melody";
 import { landRoom } from "./engine/landing";
-import { askOpenAI, DRAFT_TIME_LIMIT_MS, streamOpenAI, writerModel } from "./models";
+import { askOpenAI, canUsePhoto, DRAFT_TIME_LIMIT_MS, drawCover, streamOpenAI, writerModel, type CoverRatio } from "./models";
+import { coverImagePrompt, coverScenePrompt, hasStory, PHOTO_GUIDANCE, readCoverSong, type CoverSong } from "./coverArt";
 import { applyCors, handlePreflight } from "../lib/cors";
 import { requireSession } from "../lib/sessionAuth";
 
@@ -75,14 +76,6 @@ function getGeminiApiKey(): string {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("Missing GEMINI_API_KEY in environment");
   return key;
-}
-
-function getGeminiImageModel(): string {
-  return process.env.GEMINI_IMAGE_MODEL || "gemini-3-pro-image";
-}
-
-function getGeminiVisionModel(): string {
-  return process.env.GEMINI_VISION_MODEL || "gemini-3.5-flash-lite";
 }
 
 function getAnthropicApiKey(): string {
@@ -501,185 +494,34 @@ async function getAvatarBlob(avatarUrl: string | undefined, email: string): Prom
   return getAvatarBlobByEmail(email);
 }
 
-async function geminiGenerateImage(
-  prompt: string,
-  aspectRatio: "9:16" | "1:1" | "16:9" = "9:16",
-  referenceImage?: Blob | null
-): Promise<string> {
-  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
-  const promptWithAspect = `${prompt}\nTarget aspect ratio: ${aspectRatio}.`;
-  const contents: any[] = [{ text: promptWithAspect }];
+const SCENE_LIMIT_MS = 40_000;
 
-  if (referenceImage) {
-    const arrayBuffer = await referenceImage.arrayBuffer();
-    contents.push({
-      inlineData: {
-        mimeType: referenceImage.type || "image/png",
-        data: Buffer.from(arrayBuffer).toString("base64"),
-      },
-    });
+/** The moment the cover should show. Empty on any failure, so a cover is still made. */
+async function planCoverScene(song: CoverSong): Promise<string> {
+  if (!hasStory(song)) return "";
+  try {
+    const client = new OpenAI({ apiKey: getOpenAIApiKey(), timeout: SCENE_LIMIT_MS, maxRetries: 0 });
+    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song) }])).slice(0, 1_500);
+  } catch (error: any) {
+    console.error("Cover scene step failed, using the lyrics directly:", error?.message);
+    return "";
   }
-
-  const maxAttempts = Math.max(1, Number(process.env.GEMINI_IMAGE_RETRY_ATTEMPTS || 3));
-  const baseBackoffMs = Math.max(200, Number(process.env.GEMINI_IMAGE_RETRY_BASE_MS || 700));
-  let lastError: any = null;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      const response: any = await ai.models.generateContent({
-        model: getGeminiImageModel(),
-        contents,
-        config: {
-          responseModalities: ["TEXT", "IMAGE"],
-        },
-      });
-
-      const parts = Array.isArray(response?.parts)
-        ? response.parts
-        : Array.isArray(response?.candidates?.[0]?.content?.parts)
-          ? response.candidates[0].content.parts
-          : [];
-      const imagePart = parts.find((part: any) => part?.inlineData?.data);
-      const b64 = imagePart?.inlineData?.data;
-      if (!b64 || typeof b64 !== "string") {
-        throw Object.assign(new Error("Gemini image generation returned no base64 payload"), {
-          status: 502,
-          code: "gemini_no_image_payload",
-        });
-      }
-      return `data:image/png;base64,${b64}`;
-    } catch (error: any) {
-      lastError = error;
-      const text = `${error?.message || ""} ${error?.details || ""}`.toLowerCase();
-      const transient =
-        text.includes("deadline expired") ||
-        text.includes("deadline exceeded") ||
-        text.includes("unavailable") ||
-        text.includes("503");
-      if (!transient || attempt >= maxAttempts) break;
-      const waitMs = baseBackoffMs * attempt;
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-    }
-  }
-
-  const errorText = `${lastError?.message || ""} ${lastError?.details || ""}`.toLowerCase();
-  const isTransientFailure =
-    errorText.includes("deadline expired") ||
-    errorText.includes("deadline exceeded") ||
-    errorText.includes("unavailable") ||
-    errorText.includes("503");
-  if (isTransientFailure) {
-    throw Object.assign(
-      new Error("Artwork generation service is temporarily unavailable. Please retry in a few seconds."),
-      {
-        status: 503,
-        code: "artwork_provider_unavailable",
-      }
-    );
-  }
-
-  throw lastError || Object.assign(new Error("Artwork generation failed."), { status: 500, code: "artwork_failed" });
 }
 
-async function describeAvatarForPrompt(referenceImage: Blob): Promise<string> {
-  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
-  const arrayBuffer = await referenceImage.arrayBuffer();
-  const base64 = Buffer.from(arrayBuffer).toString("base64");
-
-  const response: any = await ai.models.generateContent({
-    model: getGeminiVisionModel(),
-    contents: [
-      {
-        text: `
-Analyze this avatar image and output a compact identity profile for image generation.
-Use only visible attributes. If unclear, write "not visible" rather than guessing.
-Return ONLY this exact bullet template:
-- Face shape:
-- Skin complexion and undertone:
-- Body type/build (if visible):
-- Apparent age range:
-- Gender presentation:
-- Hair style/color:
-- Eyes:
-- Distinctive facial features:
-- Typical framing in source image (headshot/half/full body):
-- Identity preservation notes:
-        `.trim(),
-      },
-      {
-        inlineData: {
-          mimeType: referenceImage.type || "image/png",
-          data: base64,
-        },
-      },
-    ],
-  });
-
-  const text =
-    typeof response?.text === "string"
-      ? response.text
-      : Array.isArray(response?.candidates?.[0]?.content?.parts)
-        ? response.candidates[0].content.parts
-            .map((part: any) => (typeof part?.text === "string" ? part.text : ""))
-            .join("\n")
-            .trim()
-        : "";
-
-  if (!text) {
-    return [
-      "- Face shape: preserve from avatar",
-      "- Skin complexion and undertone: preserve from avatar",
-      "- Body type/build (if visible): preserve from avatar",
-      "- Apparent age range: preserve from avatar",
-      "- Gender presentation: preserve from avatar",
-      "- Hair style/color: preserve from avatar",
-      "- Eyes: preserve from avatar",
-      "- Distinctive facial features: preserve from avatar",
-      "- Typical framing in source image (headshot/half/full body): preserve framing intent",
-      "- Identity preservation notes: keep same person identity across all outputs",
-    ].join("\n");
-  }
-
-  return text;
-}
-
-/**
- * Build a genre truth paragraph — readable prose from guide data, not imperative lists.
- * Reads like music criticism, not a checklist.
- */
 async function generateAlbumArt(payload: any) {
-  const { songTitle, sunoPrompt, style, aspectRatio, avatarUrl } = payload || {};
-  const ratio: "9:16" | "1:1" | "16:9" = aspectRatio === "1:1" || aspectRatio === "16:9" ? aspectRatio : "9:16";
-  const stylePrompt = getStylePrompt(style);
-  const prompt = `
-Create a professional album cover image.
-Title: ${songTitle || "Untitled"}
-Style: ${style || "Realism"}
-Vibe: ${(sunoPrompt || "").slice(0, 200)}
-Aspect ratio: ${ratio}
-The song context dictates the visual theme, scene, color, mood, styling, and composition.
-No watermark, no logo, no extra text.
-${stylePrompt}
-`.trim();
+  const { aspectRatio, avatarUrl } = payload || {};
+  const ratio: CoverRatio = aspectRatio === "1:1" || aspectRatio === "16:9" ? aspectRatio : "9:16";
+  const style = payload?.style || "Realism";
+  const song = readCoverSong(payload);
 
-  const avatarBlob = await getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || ""));
-
-  if (avatarBlob) {
-    const avatarProfile = await describeAvatarForPrompt(avatarBlob);
-    const avatarGuidedPrompt = `${prompt}
-Avatar identity profile (strictly preserve):
-${avatarProfile}
-
-Primary subject guidance:
-- Use the same person identity as the user's avatar.
-- Preserve facial structure, complexion/undertone, and any visible body build characteristics.
-- Match hair, eye details, and distinctive features from avatar profile.
-- If source avatar is portrait-only, avoid inventing conflicting body traits.
-- Keep styling tasteful and non-suggestive for mainstream album artwork.`;
-    return { imageDataUrl: await geminiGenerateImage(avatarGuidedPrompt, ratio, avatarBlob) };
-  }
-
-  return { imageDataUrl: await geminiGenerateImage(prompt, ratio) };
+  const [scene, avatar] = await Promise.all([
+    planCoverScene(song),
+    getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || "")),
+  ]);
+  const photo = canUsePhoto(avatar) ? avatar : null;
+  if (avatar && !photo) console.error("Cover drawn without the profile picture, unsupported type:", avatar.type);
+  const prompt = coverImagePrompt(song, scene, style, ratio, getStylePrompt(style)) + (photo ? `\n\n${PHOTO_GUIDANCE}` : "");
+  return { imageDataUrl: await drawCover(new OpenAI({ apiKey: getOpenAIApiKey() }), prompt, ratio, photo) };
 }
 
 async function generateSocialPack(payload: any) {
