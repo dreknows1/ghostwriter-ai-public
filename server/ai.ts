@@ -23,7 +23,7 @@ import { dropWorkingNotes, polishSong } from "./engine/editor";
 import { addMelodyToSound, melodyForWriter, planMelody, type MelodyPlan } from "./engine/melody";
 import { landRoom } from "./engine/landing";
 import { askOpenAI, canUsePhoto, DRAFT_TIME_LIMIT_MS, drawCover, streamOpenAI, writerModel, type CoverRatio } from "./models";
-import { coverImagePrompt, coverScenePrompt, hasStory, PHOTO_GUIDANCE, readCoverSong, type CoverSong } from "./coverArt";
+import { coverImagePrompt, coverScenePrompt, hasStory, readCoverArtist, readCoverSong, type CoverArtist, type CoverSong } from "./coverArt";
 import { applyCors, handlePreflight } from "../lib/cors";
 import { requireSession } from "../lib/sessionAuth";
 
@@ -254,59 +254,6 @@ function isCreativeRefusal(text: string): boolean {
   return false;
 }
 
-function getStylePrompt(style?: string): string {
-  const normalized = (style || "Realism").trim().toLowerCase();
-  switch (normalized) {
-    case "realism":
-      return `
-STRICT STYLE: REALISM
-- Photorealistic, ultra-detailed skin texture, realistic lens behavior, natural lighting.
-- True-to-life anatomy and proportions. No stylization or cartoon traits.
-- High dynamic range, cinematic grading, sharp focus on subject identity.
-`.trim();
-    case "pixar":
-      return `
-STRICT STYLE: PIXAR
-- Family-friendly 3D animation look, clean global illumination, expressive features.
-- Stylized but polished 3D shading, soft cinematic lighting, vibrant color design.
-- Keep subject identity recognizable while adapting to animated form.
-`.trim();
-    case "comik book":
-      return `
-STRICT STYLE: COMIK BOOK
-- Bold ink outlines, halftone textures, dynamic panel-like composition.
-- High-contrast cel shading, graphic color blocking, punchy visual storytelling.
-- Keep character identity clear and consistent.
-`.trim();
-    case "cyber punk":
-      return `
-STRICT STYLE: CYBER PUNK
-- Futuristic neon city mood, chrome and holographic accents, rain/atmospheric haze.
-- Strong magenta/cyan contrast, high-tech fashion details, cinematic night lighting.
-- Preserve subject identity while embedding in dystopian future setting.
-`.trim();
-    case "anime":
-      return `
-STRICT STYLE: ANIME
-- Clean linework, stylized anime facial language, cinematic anime composition.
-- Controlled cel shading, expressive eyes, dramatic but tasteful lighting.
-- Keep the same person identity translated into anime form.
-`.trim();
-    case "fantasy":
-      return `
-STRICT STYLE: FANTASY
-- Epic worldbuilding tone, magical atmosphere, rich environmental storytelling.
-- Painterly-cinematic detail, mythic costume motifs, dramatic depth and scale.
-- Preserve subject identity inside a fantasy setting.
-`.trim();
-    default:
-      return `
-STRICT STYLE: REALISM
-- Photorealistic, true-to-life rendering with cinematic quality.
-`.trim();
-  }
-}
-
 const getUserProfileByEmailRef = makeFunctionReference<"query">("app:getUserProfileByEmail");
 const spendCreditsStrictByEmailRef = makeFunctionReference<"mutation">("app:spendCreditsStrictByEmail");
 const refundGenerationByKeyRef = makeFunctionReference<"mutation">("app:refundGenerationByKey");
@@ -456,52 +403,44 @@ function parseDataUrlToBlob(dataUrl: string): Blob | null {
   return new Blob([bytes], { type: mimeType });
 }
 
-async function getAvatarBlobByEmail(email: string): Promise<Blob | null> {
-  const convexUrl = process.env.CONVEX_URL;
-  const convexAdminKey = process.env.CONVEX_ADMIN_KEY;
-  if (!convexUrl || !convexAdminKey) return null;
+/** The artist's saved profile. Read here, not taken from the browser: the app shortens long
+ * text before sending it, which used to cut every profile picture off part-way. */
+async function getArtistProfile(email: string): Promise<any | null> {
+  const client = convexAdminClient();
+  if (!client || !email) return null;
   try {
-    const client: any = new ConvexHttpClient(convexUrl);
-    client.setAdminAuth(convexAdminKey);
-    const profile: any = await client.query(getUserProfileByEmailRef as any, { email });
-    const avatar = profile?.avatar_url;
-    if (!avatar || typeof avatar !== "string") return null;
-    if (avatar.startsWith("data:")) return parseDataUrlToBlob(avatar);
-    if (avatar.startsWith("http://") || avatar.startsWith("https://")) {
-      const r = await fetch(avatar);
-      if (!r.ok) return null;
-      return await r.blob();
-    }
-    return null;
-  } catch {
+    return await client.query(getUserProfileByEmailRef as any, { email });
+  } catch (error: any) {
+    console.error("Cover made without the artist's profile:", error?.message);
     return null;
   }
 }
 
-async function getAvatarBlob(avatarUrl: string | undefined, email: string): Promise<Blob | null> {
-  const avatar = typeof avatarUrl === "string" ? avatarUrl.trim() : "";
-  if (avatar) {
-    if (avatar.startsWith("data:")) return parseDataUrlToBlob(avatar);
-    if (avatar.startsWith("http://") || avatar.startsWith("https://")) {
-      try {
-        const r = await fetch(avatar);
-        if (r.ok) return await r.blob();
-      } catch {
-        // Ignore and fall back to DB lookup.
-      }
+async function getProfilePhoto(profile: any): Promise<Blob | null> {
+  const avatar = typeof profile?.avatar_url === "string" ? profile.avatar_url.trim() : "";
+  let photo: Blob | null = null;
+  try {
+    if (avatar.startsWith("data:")) photo = parseDataUrlToBlob(avatar);
+    else if (/^https?:\/\//.test(avatar)) {
+      const r = await fetch(avatar);
+      if (r.ok) photo = await r.blob();
     }
+  } catch (error: any) {
+    console.error("Profile picture could not be read:", error?.message);
   }
-  return getAvatarBlobByEmail(email);
+  if (canUsePhoto(photo)) return photo;
+  if (avatar) console.error("Cover drawn without the profile picture:", photo?.type || "unreadable");
+  return null;
 }
 
 const SCENE_LIMIT_MS = 40_000;
 
 /** The moment the cover should show. Empty on any failure, so a cover is still made. */
-async function planCoverScene(song: CoverSong): Promise<string> {
+async function planCoverScene(song: CoverSong, artist: CoverArtist): Promise<string> {
   if (!hasStory(song)) return "";
   try {
     const client = new OpenAI({ apiKey: getOpenAIApiKey(), timeout: SCENE_LIMIT_MS, maxRetries: 0 });
-    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song) }])).slice(0, 1_500);
+    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song, artist) }])).slice(0, 1_500);
   } catch (error: any) {
     console.error("Cover scene step failed, using the lyrics directly:", error?.message);
     return "";
@@ -509,18 +448,14 @@ async function planCoverScene(song: CoverSong): Promise<string> {
 }
 
 async function generateAlbumArt(payload: any) {
-  const { aspectRatio, avatarUrl } = payload || {};
+  const { aspectRatio } = payload || {};
   const ratio: CoverRatio = aspectRatio === "1:1" || aspectRatio === "16:9" ? aspectRatio : "9:16";
-  const style = payload?.style || "Realism";
   const song = readCoverSong(payload);
-
-  const [scene, avatar] = await Promise.all([
-    planCoverScene(song),
-    getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || "")),
-  ]);
-  const photo = canUsePhoto(avatar) ? avatar : null;
-  if (avatar && !photo) console.error("Cover drawn without the profile picture, unsupported type:", avatar.type);
-  const prompt = coverImagePrompt(song, scene, style, ratio, getStylePrompt(style)) + (photo ? `\n\n${PHOTO_GUIDANCE}` : "");
+  const profile = await getArtistProfile(sanitizeEmail(payload?.email || ""));
+  const photo = await getProfilePhoto(profile);
+  const artist = readCoverArtist(profile, Boolean(photo));
+  const scene = await planCoverScene(song, artist);
+  const prompt = coverImagePrompt(song, scene, artist, ratio);
   return { imageDataUrl: await drawCover(new OpenAI({ apiKey: getOpenAIApiKey() }), prompt, ratio, photo) };
 }
 

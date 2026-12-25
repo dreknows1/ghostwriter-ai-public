@@ -73,7 +73,6 @@ const GENERATION_STAGES = [
 const DEFAULT_INPUTS: SongInputs = {
   language: 'English',
   genre: '',
-  artStyle: 'Realism',
   subGenre: '',
   audioEnv: 'Studio (Clean)',
   emotion: 'Euphoric',
@@ -1633,11 +1632,10 @@ export const App: React.FC = () => {
                 onGenerateArt={async (t, p, aspectRatio, lyrics) => generateAlbumArt(
                   t,
                   p,
-                  `${inputs.artStyle || 'Realism'}`,
                   aspectRatio,
                   `${session?.user?.email || ''}`,
-                  headerAvatarUrl || undefined,
-                  { lyrics, creativeDirection: inputs.creativeDirection }
+                  // The artist's picture, art style, vibe and bio are read from their saved profile on the server.
+                  { lyrics, creativeDirection: [inputs.creativeDirection, inputs.scene, inputs.mundaneObjects].filter(Boolean).join('\n') }
                 )}
                 onGenerateSocial={async (t, l) => generateSocialPack(t, l, `${session?.user?.email || ''}`)}
                 onTranslate={(txt, lang) => translateLyrics(txt, lang, `${session?.user?.email || ''}`)}

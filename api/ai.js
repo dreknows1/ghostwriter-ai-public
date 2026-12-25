@@ -22441,6 +22441,56 @@ async function runEngine(curriculum, inputs, generate, stage = () => {
 
 // server/coverArt.ts
 var text = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
+var REAL_PERSON = `
+This must pass as a real photograph of a real person, not a film still, an advert or a rendering.
+- Someone who knows the artist took it without setting anything up: eye level, framing slightly off, the artist busy with what they are doing and not aware of the camera. No pose, no smirk, no gaze into the distance. The feeling shows in the whole body, the way it does when nobody is watching.
+- Light only from what is really there, such as daylight or a ceiling lamp. Some of the picture is plain or a little too dark or bright.
+- Skin as it is: visible pores, uneven tone, small marks, a few stray hairs. No retouching and no exaggerated texture.
+- Makeup, jewellery and hair are what this person would have at this moment, not what they wore for a photo shoot.
+- Ordinary clean clothes of today that fit normally, with natural folds. No holes, stains or distressing.
+- An ordinary, looked-after place of today with few things in view. No antique props, chipped paint, floral crockery, trailing plants or other set dressing.
+`.trim();
+var REAL_PHOTO = `${REAL_PERSON}
+- It looks like a good phone picture that nobody edited: neutral white balance where white things look white, natural colour, soft contrast, slight noise in the shadows. No brown, amber or sepia cast, no colour grading, no rim light, no haze, no lens flare.`;
+var LOOKS = {
+  "Cinematic Realism": { photo: true, direction: REAL_PHOTO },
+  "Vintage Film Photography": {
+    photo: true,
+    direction: `${REAL_PERSON}
+- It was shot on colour negative film with a cheap compact camera: visible grain, slightly soft focus, a little green in the shadows, and direct flash if it is indoors. The picture fills the frame, with no paper border, scratches or torn edges.`
+  },
+  "Cyberpunk / Neon": {
+    photo: false,
+    direction: "A dense future city at night, lit by its own signs and screens. Magenta and cyan light falls on the artist from sources that are visible in the picture. Worn, practical clothes and technology, not shiny costumes."
+  },
+  "Anime / Manga": {
+    photo: false,
+    direction: "Hand-drawn anime: confident line work, flat cel shading in a small palette, painted background, expressive but restrained face. No 3D rendering and no airbrushed gradients."
+  },
+  "Digital Oil Painting": {
+    photo: false,
+    direction: "An oil painting: visible brush and knife strokes, thick paint in the lights, thin paint in the shadows, edges lost where the eye does not need them, a limited mixed palette. Painted, not a photo with a filter."
+  },
+  "3D Render (Octane)": {
+    photo: false,
+    direction: "A designed 3D scene: simple sculpted forms, physically believable materials such as clay, felt, glass or painted metal, one large soft light, a plain background and a tight palette."
+  },
+  "Minimalist Vector": {
+    photo: false,
+    direction: "A flat vector illustration: a few bold shapes, three or four solid colours, a lot of empty space, no gradients, no texture, no outlines unless they do a job."
+  },
+  "Dark Fantasy": {
+    photo: false,
+    direction: "A dark fantasy painting: old stone, forest, weather and firelight, heavy cloth and worn metal, most of the picture in shadow, one clear shape. Serious and quiet, not a game poster."
+  },
+  Surrealism: {
+    photo: true,
+    direction: `${REAL_PHOTO}
+- Exactly one thing in the picture is impossible, and it stands for the song. It is photographed as plainly as everything around it.`
+  }
+};
+var DEFAULT_LOOK = "Cinematic Realism";
+var COVER_LOOKS = Object.keys(LOOKS);
 function readCoverSong(payload) {
   return {
     title: text(payload?.songTitle, 200) || "Untitled",
@@ -22450,60 +22500,81 @@ function readCoverSong(payload) {
     sunoPrompt: text(payload?.sunoPrompt, 200)
   };
 }
+function readCoverArtist(profile, hasPhoto) {
+  const chosen = text(profile?.preferred_art_style, 60);
+  const name = COVER_LOOKS.includes(chosen) ? chosen : DEFAULT_LOOK;
+  return {
+    name: text(profile?.display_name, 100),
+    bio: text(profile?.bio, 1500),
+    vibe: text(profile?.preferred_vibe, 300),
+    look: { name, ...LOOKS[name] },
+    hasPhoto
+  };
+}
 var hasStory = (song) => Boolean(song.lyrics || song.creativeDirection);
-function coverScenePrompt(song) {
+var about = (artist) => `
+Name: ${artist.name || "(not given)"}
+Vibe: ${artist.vibe || "(not given)"}
+Bio: ${artist.bio || "(not given)"}
+`.trim();
+function coverScenePrompt(song, artist) {
   return `
-You are an art director. Choose the picture for this song's cover.
+You are choosing the picture for a song's cover. The artist is the person in it.
 
+THE ARTIST, in their own words
+${about(artist)}
+Art style they chose: ${artist.look.name}
+
+THE SONG
 Title: ${song.title}
 What the songwriter asked for: ${song.creativeDirection || "(not given)"}
 Lyrics:
 ${song.lyrics || "(not given)"}
 
-Work out what happens in this song: who is in it, what they want, and what changes. Then pick ONE moment that someone who knows the song would recognise at once.
+Work out how the person singing feels by the end of this song. Then find ONE small, ordinary moment from its story where that feeling shows, just before or just after the big event rather than the event itself.
 
 Rules:
-- Take the place, action and objects from the lyrics. Use at least two specific details from them. If the lyrics name few objects, choose everyday ones that show what is happening between the people.
-- Show the situation, not a portrait of a singer. No microphone, recording studio, headphones, instrument or stage unless the lyrics are about one.
-- One clear subject doing something, readable at thumbnail size. If someone else matters to the story, show them or a trace of them.
-- Let the feeling at the end of the song set the light, colour and expression.
-- No clich\xE9s such as broken hearts, wilting roses, rain on a window or a lone figure at sunset, unless the lyrics use them.
+- The place comes from the lyrics. Clothes and setting must also suit this artist's vibe and bio.
+- Use ONE object from the lyrics, held, worn or close by. Do not collect several: a picture that lists the lyrics looks staged.
+- The artist is alone, or at most with a trace of the other person. Nobody acts out a scene.
+- One simple action that takes no effort to understand, with the artist's attention on it. Do not describe a facial expression.
+- No microphone, recording studio, headphones, instrument or stage unless the lyrics are about one.
+- No clich\xE9s such as broken hearts, roses, rain on a window, or a lone figure at sunset, unless the lyrics use them.
 - Keep it suitable for a public album cover, whatever the lyrics say: suggest sex, violence or drugs, never show them.
-- No writing in the scene: describe no signs, screens or letters that must be read.
+- No signs, screens or letters that must be read.
+- ${artist.hasPhoto ? 'A photo of the artist will be supplied. Write "the artist" and never describe their face, hair, skin, age, body or gender.' : "No photo of the artist will be supplied. Describe a believable, ordinary-looking person who fits the bio and the lyrics."}
 
-Reply with only this, under 120 words:
-Story: one sentence
-Scene: where, when, who, and what they are doing
-Details: the objects from the song that must be visible
-Mood: light, colours, expression
-`.trim();
-}
-function coverImagePrompt(song, scene, style, ratio, stylePrompt) {
-  const story = scene ? `Draw this moment from the song:
-${scene}` : hasStory(song) ? `Draw one specific moment from this song, using places and objects it mentions. These words are the story, not text to print:
-${`${song.creativeDirection}
-${song.lyrics}`.trim().slice(0, 1500)}` : `Mood of the music: ${song.sunoPrompt}`;
-  return `
-Create a professional album cover image.
-Title: ${song.title}
-Style: ${style}
-Aspect ratio: ${ratio}
-
-${story}
-
-The cover must tell this song's story at a glance. The scene decides the setting, action, clothing, light and colour.
-No microphone, recording studio, headphones or stage unless the scene above calls for one.
-The title is the only text allowed. No watermark, no logo, no lyrics, no other words.
-${stylePrompt}
+Reply with only this, under 90 words, in plain words with no camera or film terms:
+Moment: where, what time of day, and what the artist is doing
+Object: the one object from the song
+Wearing: the garments and their colours only, never faded, washed-out, vintage or worn
+Light: where it really comes from
+Feeling: two or three words for how this moment feels to the artist, true to the song
 `.trim();
 }
 var PHOTO_GUIDANCE = `
-The attached photo shows the main person in the scene.
-- Keep them recognisable: same face, complexion, hair, eyes, build and distinctive features.
-- Use the photo only for who they are. Take the pose, clothing, expression and place from the scene, not from the photo.
-- If the photo shows only a face, don't invent conflicting body traits.
-- Keep styling tasteful and non-suggestive for mainstream album artwork.
+The attached picture is the artist. The person on the cover must be recognisably the same person: same face shape, features, complexion, hair, age and build.
+Use it only for who they are. Take the pose, clothes, makeup, jewellery, expression, light and place from the moment above, never from the picture.
 `.trim();
+var REAL_SKIN = "If the attached picture is retouched, filtered or computer-made, keep the likeness but show that person as a real camera would, with real skin.";
+function coverImagePrompt(song, scene, artist, ratio) {
+  const { look } = artist;
+  const moment = scene ? scene : hasStory(song) ? `One small, ordinary moment from this song, with the artist alone. These words are the story, not text to print:
+${`${song.creativeDirection}
+${song.lyrics}`.trim().slice(0, 1500)}` : `The artist in an ordinary place that suits this music: ${song.sunoPrompt}`;
+  return [
+    `${look.photo ? "A real photograph" : "A picture"}, used as the cover of the song "${song.title}". Aspect ratio ${ratio}.`,
+    `THE MOMENT
+${moment}`,
+    `THE ARTIST
+${about(artist)}`,
+    artist.hasPhoto ? [PHOTO_GUIDANCE, look.photo ? REAL_SKIN : ""].filter(Boolean).join("\n") : "",
+    `HOW IT LOOKS
+${look.direction}`,
+    `Put the title "${song.title}" on it once, small, in a plain modern sans-serif near an edge, every letter the same size and weight. Never a typewriter, script or decorative typeface. No other words, no logo, no watermark. The name, vibe and bio above are for guidance and are never printed.`,
+    "Keep it tasteful and suitable for a public album cover."
+  ].filter(Boolean).join("\n\n");
+}
 
 // lib/cors.ts
 var CORS_ALLOWLIST = [
@@ -22765,58 +22836,6 @@ function isCreativeRefusal(text2) {
   if (refusalRepeats >= 3) return true;
   return false;
 }
-function getStylePrompt(style) {
-  const normalized = (style || "Realism").trim().toLowerCase();
-  switch (normalized) {
-    case "realism":
-      return `
-STRICT STYLE: REALISM
-- Photorealistic, ultra-detailed skin texture, realistic lens behavior, natural lighting.
-- True-to-life anatomy and proportions. No stylization or cartoon traits.
-- High dynamic range, cinematic grading, sharp focus on subject identity.
-`.trim();
-    case "pixar":
-      return `
-STRICT STYLE: PIXAR
-- Family-friendly 3D animation look, clean global illumination, expressive features.
-- Stylized but polished 3D shading, soft cinematic lighting, vibrant color design.
-- Keep subject identity recognizable while adapting to animated form.
-`.trim();
-    case "comik book":
-      return `
-STRICT STYLE: COMIK BOOK
-- Bold ink outlines, halftone textures, dynamic panel-like composition.
-- High-contrast cel shading, graphic color blocking, punchy visual storytelling.
-- Keep character identity clear and consistent.
-`.trim();
-    case "cyber punk":
-      return `
-STRICT STYLE: CYBER PUNK
-- Futuristic neon city mood, chrome and holographic accents, rain/atmospheric haze.
-- Strong magenta/cyan contrast, high-tech fashion details, cinematic night lighting.
-- Preserve subject identity while embedding in dystopian future setting.
-`.trim();
-    case "anime":
-      return `
-STRICT STYLE: ANIME
-- Clean linework, stylized anime facial language, cinematic anime composition.
-- Controlled cel shading, expressive eyes, dramatic but tasteful lighting.
-- Keep the same person identity translated into anime form.
-`.trim();
-    case "fantasy":
-      return `
-STRICT STYLE: FANTASY
-- Epic worldbuilding tone, magical atmosphere, rich environmental storytelling.
-- Painterly-cinematic detail, mythic costume motifs, dramatic depth and scale.
-- Preserve subject identity inside a fantasy setting.
-`.trim();
-    default:
-      return `
-STRICT STYLE: REALISM
-- Photorealistic, true-to-life rendering with cinematic quality.
-`.trim();
-  }
-}
 var getUserProfileByEmailRef = makeFunctionReference("app:getUserProfileByEmail");
 var spendCreditsStrictByEmailRef = makeFunctionReference("app:spendCreditsStrictByEmail");
 var refundGenerationByKeyRef = makeFunctionReference("app:refundGenerationByKey");
@@ -22913,66 +22932,52 @@ function parseDataUrlToBlob(dataUrl) {
   const bytes = Buffer.from(b64, "base64");
   return new Blob([bytes], { type: mimeType });
 }
-async function getAvatarBlobByEmail(email) {
-  const convexUrl = process.env.CONVEX_URL;
-  const convexAdminKey = process.env.CONVEX_ADMIN_KEY;
-  if (!convexUrl || !convexAdminKey) return null;
+async function getArtistProfile(email) {
+  const client = convexAdminClient();
+  if (!client || !email) return null;
   try {
-    const client = new ConvexHttpClient(convexUrl);
-    client.setAdminAuth(convexAdminKey);
-    const profile = await client.query(getUserProfileByEmailRef, { email });
-    const avatar = profile?.avatar_url;
-    if (!avatar || typeof avatar !== "string") return null;
-    if (avatar.startsWith("data:")) return parseDataUrlToBlob(avatar);
-    if (avatar.startsWith("http://") || avatar.startsWith("https://")) {
-      const r = await fetch(avatar);
-      if (!r.ok) return null;
-      return await r.blob();
-    }
-    return null;
-  } catch {
+    return await client.query(getUserProfileByEmailRef, { email });
+  } catch (error) {
+    console.error("Cover made without the artist's profile:", error?.message);
     return null;
   }
 }
-async function getAvatarBlob(avatarUrl, email) {
-  const avatar = typeof avatarUrl === "string" ? avatarUrl.trim() : "";
-  if (avatar) {
-    if (avatar.startsWith("data:")) return parseDataUrlToBlob(avatar);
-    if (avatar.startsWith("http://") || avatar.startsWith("https://")) {
-      try {
-        const r = await fetch(avatar);
-        if (r.ok) return await r.blob();
-      } catch {
-      }
+async function getProfilePhoto(profile) {
+  const avatar = typeof profile?.avatar_url === "string" ? profile.avatar_url.trim() : "";
+  let photo = null;
+  try {
+    if (avatar.startsWith("data:")) photo = parseDataUrlToBlob(avatar);
+    else if (/^https?:\/\//.test(avatar)) {
+      const r = await fetch(avatar);
+      if (r.ok) photo = await r.blob();
     }
+  } catch (error) {
+    console.error("Profile picture could not be read:", error?.message);
   }
-  return getAvatarBlobByEmail(email);
+  if (canUsePhoto(photo)) return photo;
+  if (avatar) console.error("Cover drawn without the profile picture:", photo?.type || "unreadable");
+  return null;
 }
 var SCENE_LIMIT_MS = 4e4;
-async function planCoverScene(song) {
+async function planCoverScene(song, artist) {
   if (!hasStory(song)) return "";
   try {
     const client = new OpenAI({ apiKey: getOpenAIApiKey(), timeout: SCENE_LIMIT_MS, maxRetries: 0 });
-    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song) }])).slice(0, 1500);
+    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song, artist) }])).slice(0, 1500);
   } catch (error) {
     console.error("Cover scene step failed, using the lyrics directly:", error?.message);
     return "";
   }
 }
 async function generateAlbumArt(payload) {
-  const { aspectRatio, avatarUrl } = payload || {};
+  const { aspectRatio } = payload || {};
   const ratio = aspectRatio === "1:1" || aspectRatio === "16:9" ? aspectRatio : "9:16";
-  const style = payload?.style || "Realism";
   const song = readCoverSong(payload);
-  const [scene, avatar] = await Promise.all([
-    planCoverScene(song),
-    getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || ""))
-  ]);
-  const photo = canUsePhoto(avatar) ? avatar : null;
-  if (avatar && !photo) console.error("Cover drawn without the profile picture, unsupported type:", avatar.type);
-  const prompt = coverImagePrompt(song, scene, style, ratio, getStylePrompt(style)) + (photo ? `
-
-${PHOTO_GUIDANCE}` : "");
+  const profile = await getArtistProfile(sanitizeEmail(payload?.email || ""));
+  const photo = await getProfilePhoto(profile);
+  const artist = readCoverArtist(profile, Boolean(photo));
+  const scene = await planCoverScene(song, artist);
+  const prompt = coverImagePrompt(song, scene, artist, ratio);
   return { imageDataUrl: await drawCover(new OpenAI({ apiKey: getOpenAIApiKey() }), prompt, ratio, photo) };
 }
 async function generateSocialPack(payload) {

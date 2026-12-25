@@ -148,7 +148,7 @@ export async function drawCover(client: OpenAI, prompt: string, ratio: CoverRati
   return `data:image/jpeg;base64,${b64}`;
 }
 
-export const canUsePhoto = (photo: Blob | null): photo is Blob => Boolean(photo && PHOTO_TYPES.includes(photo.type));
+export const canUsePhoto = (photo: Blob | null) => Boolean(photo && PHOTO_TYPES.includes(photo.type));
 
 /** Customers see a plain sentence; the real reason goes to the log. OpenAI's own status is not
  * passed on, because a 401 about our key would look like the customer being signed out. */

@@ -35,7 +35,10 @@ vi.mock("@google/genai", () => ({
   },
 }));
 
+import { getFunctionName } from "convex/server";
+import { ART_STYLES } from "../components/ProfileView";
 import aiHandler from "../server/ai";
+import { COVER_LOOKS, coverImagePrompt, readCoverArtist, readCoverSong } from "../server/coverArt";
 
 const EMAIL = "writer@example.com";
 const SONG = {
@@ -65,6 +68,9 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
+const PHOTO = `data:image/jpeg;base64,${Buffer.from("p".repeat(60_000)).toString("base64")}`;
+const withProfile = (profile: any) => Object.assign(h.convex.rows("profiles")[0], profile);
+
 describe("covers come from the song", () => {
   it("a writer reads the lyrics and the image model draws the moment it picks", async () => {
     const res = await makeCover(SONG);
@@ -82,12 +88,15 @@ describe("covers come from the song", () => {
   });
 
   it("puts the person from the profile picture into that moment", async () => {
-    await makeCover({ ...SONG, avatarUrl: "data:image/png;base64,aGk=" });
+    withProfile({ avatarUrl: PHOTO });
+    // What an older copy of the app still sends: the same picture, cut off part-way.
+    await makeCover({ ...SONG, avatarUrl: PHOTO.slice(0, 20_000) });
     expect(imagePrompt()).toContain(SCENE);
-    expect(imagePrompt()).toContain("pose, clothing, expression and place from the scene");
+    expect(imagePrompt()).toContain("The attached picture is the artist");
     expect(h.imageCalls[0].kind).toBe("edit");
-    expect(h.imageCalls[0].image.type).toBe("image/png");
-    expect(await h.imageCalls[0].image.text()).toBe("hi");
+    expect(h.imageCalls[0].image.type).toBe("image/jpeg");
+    expect(h.imageCalls[0].image.size).toBe(60_000);
+    expect(h.writerSaw[0]).toContain("never describe their face");
     expect(h.geminiCalls).toBe(0);
   });
 
@@ -138,8 +147,49 @@ describe("covers come from the song", () => {
     const fetchMock = vi.fn(async (_url: any, _init: any) => new Response(JSON.stringify({ imageDataUrl: "data:x" }), { headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     const { generateAlbumArt } = await import("../services/geminiService");
-    await generateAlbumArt("T", "p", "Realism", "1:1", EMAIL, undefined, { lyrics: "the words", creativeDirection: "the idea" });
+    await generateAlbumArt("T", "p", "1:1", EMAIL, { lyrics: "the words", creativeDirection: "the idea" });
     vi.unstubAllGlobals();
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).payload).toMatchObject({ lyrics: "the words", creativeDirection: "the idea" });
+  });
+});
+
+describe("covers follow the artist's profile", () => {
+  const ARTIST = { displayName: "Nova Reyes", bio: "Night-shift nurse who writes on the bus", preferredVibe: "quiet late-night soul" };
+
+  it("the writer and the image model both get the artist's answers", async () => {
+    withProfile({ ...ARTIST, preferredArtStyle: "Digital Oil Painting" });
+    await makeCover(SONG);
+    for (const seen of [h.writerSaw[0], imagePrompt()]) {
+      expect(seen).toContain(ARTIST.bio);
+      expect(seen).toContain(ARTIST.preferredVibe);
+    }
+    expect(h.writerSaw[0]).toContain("Digital Oil Painting");
+    expect(imagePrompt()).toContain("knife strokes");
+    expect(imagePrompt()).not.toContain("real photograph");
+  });
+
+  it("realism asks for a real photo and never for the words that make it look generated", async () => {
+    withProfile({ preferredArtStyle: "Cinematic Realism" });
+    await makeCover(SONG);
+    expect(imagePrompt()).toContain("pass as a real photograph");
+    expect(imagePrompt()).not.toMatch(/ultra.?detailed|photorealistic|high dynamic range|hdr|cinematic|masterpiece|8k/i);
+  });
+
+  it("an artist who chose nothing gets a real photo", async () => {
+    await makeCover(SONG);
+    expect(imagePrompt()).toContain("pass as a real photograph");
+  });
+
+  it("every art style in the profile list has its own direction", () => {
+    expect([...ART_STYLES].sort()).toEqual([...COVER_LOOKS].sort());
+    const song = readCoverSong(SONG);
+    const prompts = ART_STYLES.map((style) => coverImagePrompt(song, SCENE, readCoverArtist({ preferred_art_style: style }, false), "1:1"));
+    expect(new Set(prompts).size).toBe(ART_STYLES.length);
+  });
+
+  it("still makes a cover when the profile can't be read", async () => {
+    const run = h.convex.run;
+    h.convex.run = (ref: any, args: any) => (getFunctionName(ref) === "app:getUserProfileByEmail" ? Promise.reject(new Error("db down")) : run(ref, args));
+    expect((await makeCover(SONG)).statusCode).toBe(200);
   });
 });
