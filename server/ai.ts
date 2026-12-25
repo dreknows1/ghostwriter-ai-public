@@ -255,6 +255,7 @@ function isCreativeRefusal(text: string): boolean {
 }
 
 const getUserProfileByEmailRef = makeFunctionReference<"query">("app:getUserProfileByEmail");
+const getSongsByEmailRef = makeFunctionReference<"query">("app:getSongsByEmail");
 const spendCreditsStrictByEmailRef = makeFunctionReference<"mutation">("app:spendCreditsStrictByEmail");
 const refundGenerationByKeyRef = makeFunctionReference<"mutation">("app:refundGenerationByKey");
 
@@ -416,6 +417,24 @@ async function getArtistProfile(email: string): Promise<any | null> {
   }
 }
 
+/** The iPhone app up to 1.0.1 sends no lyrics with a cover request. Use the saved song when there is one. */
+async function getSavedLyrics(email: string, title: string, sunoPrompt: string): Promise<string> {
+  const client = convexAdminClient();
+  if (!client || !email || !title) return "";
+  try {
+    const songs: any[] = await Promise.race([
+      client.query(getSongsByEmailRef as any, { email }) as Promise<any[]>,
+      new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 5_000)),
+    ]);
+    const same = (a: unknown, b: string) => String(a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
+    const named = songs.filter((s) => same(s.title, title));
+    return String((named.find((s) => same(s.suno_prompt, sunoPrompt)) ?? named[0])?.lyrics || "");
+  } catch (error: any) {
+    console.error("Cover made without the saved lyrics:", error?.message);
+    return "";
+  }
+}
+
 async function getProfilePhoto(profile: any): Promise<Blob | null> {
   const avatar = typeof profile?.avatar_url === "string" ? profile.avatar_url.trim() : "";
   let photo: Blob | null = null;
@@ -437,7 +456,7 @@ const SCENE_LIMIT_MS = 40_000;
 
 /** The moment the cover should show. Empty on any failure, so a cover is still made. */
 async function planCoverScene(song: CoverSong, artist: CoverArtist, ratio: CoverRatio): Promise<string> {
-  if (!hasStory(song)) return "";
+  if (!hasStory(song) && !song.sunoPrompt) return "";
   try {
     const client = new OpenAI({ apiKey: getOpenAIApiKey(), timeout: SCENE_LIMIT_MS, maxRetries: 0 });
     return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song, artist, ratio) }])).slice(0, 2_500);
@@ -450,8 +469,12 @@ async function planCoverScene(song: CoverSong, artist: CoverArtist, ratio: Cover
 async function generateAlbumArt(payload: any) {
   const { aspectRatio } = payload || {};
   const ratio: CoverRatio = aspectRatio === "1:1" || aspectRatio === "16:9" ? aspectRatio : "9:16";
-  const song = readCoverSong(payload);
-  const profile = await getArtistProfile(sanitizeEmail(payload?.email || ""));
+  const email = sanitizeEmail(payload?.email || "");
+  const [profile, savedLyrics] = await Promise.all([
+    getArtistProfile(email),
+    payload?.lyrics ? "" : getSavedLyrics(email, String(payload?.songTitle || ""), String(payload?.sunoPrompt || "")),
+  ]);
+  const song = readCoverSong(savedLyrics ? { ...payload, lyrics: savedLyrics } : payload);
   const photo = await getProfilePhoto(profile);
   const artist = readCoverArtist(profile, Boolean(photo));
   const scene = await planCoverScene(song, artist, ratio);

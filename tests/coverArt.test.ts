@@ -106,11 +106,32 @@ describe("covers come from the song", () => {
     expect(imagePrompt()).toContain("Your keys are on the counter");
   });
 
-  it("still works for an older app version that sends no lyrics", async () => {
-    const res = await makeCover({ songTitle: "Kitchen", sunoPrompt: "warm soul" });
+  it("plans a cover from the title and sound for the iPhone app, which sends no lyrics", async () => {
+    const res = await makeCover({ songTitle: "Kitchen", sunoPrompt: "warm soul", style: "Realism" });
     expect(res.statusCode).toBe(200);
-    expect(h.writerSaw).toHaveLength(0);
-    expect(imagePrompt()).toContain("warm soul");
+    expect(h.writerSaw).toHaveLength(1);
+    expect(h.writerSaw[0]).toContain("Title: Kitchen");
+    expect(h.writerSaw[0]).toContain("How it sounds: warm soul");
+    expect(imagePrompt()).toContain(SCENE);
+  });
+
+  it("uses the saved song's lyrics for the iPhone app, and only this person's songs", async () => {
+    const other = h.convex.addUser("other@example.com");
+    const save = (userId: string, title: string, sunoPrompt: string, lyrics: string) =>
+      h.convex.insert("savedSongs", { userId, title, sunoPrompt, lyrics, createdAt: 1, updatedAt: 1 });
+    const me = h.convex.rows("profiles")[0].userId;
+    await save(other, "Kitchen", "warm soul", "somebody else's words");
+    await save(me, "Kitchen", "cold techno", "the first draft words");
+    await save(me, "Kitchen", "warm soul", "my own saved words");
+    await makeCover({ songTitle: "Kitchen", sunoPrompt: "warm soul" });
+    expect(h.writerSaw[0]).toContain("my own saved words");
+    expect(h.writerSaw[0]).not.toMatch(/somebody else|first draft/);
+  });
+
+  it("still makes a cover when the saved songs can't be read", async () => {
+    const run = h.convex.run;
+    h.convex.run = (ref: any, args: any) => (getFunctionName(ref) === "app:getSongsByEmail" ? Promise.reject(new Error("db down")) : run(ref, args));
+    expect((await makeCover({ songTitle: "Kitchen", sunoPrompt: "warm soul" })).statusCode).toBe(200);
   });
 
   it("draws the shape that was asked for", async () => {

@@ -75,6 +75,7 @@ export function createFakeConvex() {
   return {
     run,
     rows: (table: string) => tables[table] ?? [],
+    insert: db.insert,
     reset: () => {
       tables = {};
       nextId = 1;
