@@ -24,7 +24,7 @@ interface ProfileViewProps {
 
 type Tab = 'overview' | 'profile' | 'wallet' | 'history';
 
-const ART_STYLES = [
+export const ART_STYLES = [
     "Cinematic Realism",
     "Cyberpunk / Neon",
     "Anime / Manga",
@@ -126,6 +126,8 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
           id: data.id || updatedProfilePayload.id,
           avatar_url: effectiveAvatarUrl,
           credits: data.credits ?? updatedProfilePayload.credits,
+          pack_credits: data.pack_credits ?? updatedProfilePayload.pack_credits,
+          credits_total: data.credits_total ?? updatedProfilePayload.credits_total,
           // Ensure we normalize the database email back to our user_email prop
           user_email: data.email || updatedProfilePayload.user_email
       } : updatedProfilePayload;
@@ -180,9 +182,8 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                 ctx?.drawImage(img, 0, 0, width, height);
                 const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
                 if (dataUrl && dataUrl.length > 100) {
-                    const isMember = (profile?.tier || '').toLowerCase() === 'skool';
                     const alreadyHasAvatar = !!(profile?.avatar_url || editData.avatar_url);
-                    const willCharge = !isMember && !alreadyHasAvatar;
+                    const willCharge = !alreadyHasAvatar;
                     if (willCharge) {
                         // UX pre-check only — NOT the authoritative spend. The charge is
                         // enforced server-side in upsertUserProfileByEmail when the profile
@@ -195,7 +196,7 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                         }
                     }
                     setEditData(prev => ({...prev, avatar_url: dataUrl}));
-                    const msg = isMember ? 'Avatar updated. Free for members.' : alreadyHasAvatar ? 'Avatar updated.' : `Avatar staged — save your profile to apply (${COSTS.CREATE_AVATAR} credits).`;
+                    const msg = alreadyHasAvatar ? 'Avatar updated.' : `Avatar staged — save your profile to apply (${COSTS.CREATE_AVATAR} credits).`;
                     toast(msg, 'success');
                 }
             }
@@ -336,7 +337,7 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                         <div className="bg-[#e7edff] border border-[#d4deff] rounded-[2rem] md:rounded-[2.5rem] p-8 relative overflow-hidden">
                             <h3 className="text-sm font-black uppercase tracking-[0.2em] text-[#2b5be0] mb-4">Available Credits</h3>
-                            <div className="text-5xl md:text-6xl font-black text-[#1a1a1a] mb-2">{formatCredits(profile?.credits ?? 0)}</div>
+                            <div className="text-5xl md:text-6xl font-black text-[#1a1a1a] mb-2">{formatCredits(profile?.credits_total ?? profile?.credits ?? 0)}</div>
 
                             {nextRefillDate && (
                                 <div className="mb-4 inline-block px-3 py-1 bg-white/70 rounded-lg border border-[#d4deff]">
@@ -346,7 +347,7 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
 
                             <button onClick={onBuyCredits} style={{ background: 'linear-gradient(150deg,#3f78ff,#2b5be0 55%,#6a3cf0)' }} className="mt-2 w-full px-6 py-3 rounded-2xl text-sm font-black uppercase tracking-widest text-white transition-all shadow-lg active:scale-[0.98]">Add Credits</button>
                             <p className="mt-4 text-[10px] text-[#8a8272] uppercase tracking-widest leading-relaxed">
-                                *Free tier: 25/mo. Members: 100/mo. Pro subscription: 500/mo.
+                                *Free tier: 25/mo. Pro subscription: 500/mo.
                             </p>
                         </div>
 
@@ -428,7 +429,7 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                                             onChange={handleAvatarUpload}
                                             className="w-full bg-white border border-[#e3d8c1] p-3 rounded-2xl text-sm text-[#6b6357] file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-black file:uppercase file:bg-[#1a1a1a] file:text-white active:file:bg-[#333] cursor-pointer"
                                          />
-                                            <p className="mt-3 text-xs text-[#6b6357] uppercase tracking-widest leading-relaxed">Upload artist persona (JPG/PNG). Used as reference for session art. Max 512px. {(profile?.tier || '').toLowerCase() === 'skool' ? 'Free for Members.' : `Cost: ${COSTS.CREATE_AVATAR} credits.`}</p>
+                                            <p className="mt-3 text-xs text-[#6b6357] uppercase tracking-widest leading-relaxed">Upload artist persona (JPG/PNG). Used as reference for session art. Max 512px. Cost: {COSTS.CREATE_AVATAR} credits.</p>
                                         </div>
                                     </div>
                                 </div>
@@ -485,7 +486,7 @@ const ProfileView: React.FC<ProfileViewProps> = ({ email, onLoadSong, onBack, on
                     <div className="bg-white border border-[#e7ddc9] rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 mb-12 flex items-center justify-between relative overflow-hidden gap-4 shadow-sm">
                         <div className="relative z-10">
                             <span className="text-sm font-black uppercase tracking-[0.2em] text-[#6b6357] block mb-2">Current Balance</span>
-                            <span className="text-5xl md:text-7xl font-black text-[#1a1a1a] tracking-tighter block mb-4">{formatCredits(profile?.credits)}</span>
+                            <span className="text-5xl md:text-7xl font-black text-[#1a1a1a] tracking-tighter block mb-4">{formatCredits(profile?.credits_total ?? profile?.credits)}</span>
 
                             {nextRefillDate && (
                                 <div className="flex flex-col gap-1 mt-2">

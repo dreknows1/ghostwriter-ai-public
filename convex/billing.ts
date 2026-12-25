@@ -1,4 +1,4 @@
-import { mutation } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import { isOwnerEmail } from "./constants";
 import {
@@ -6,13 +6,11 @@ import {
   applyProGrant,
   planRevenueCatApply,
   spendableTotal,
+  CREDITS_PUBLIC,
   PACK_CREDITS,
   PRO_PRODUCT_IDS,
   type GrantDecision,
 } from "./creditLogic";
-
-const CREDITS_PUBLIC = 25;
-const CREDITS_SKOOL = 100;
 
 function normalizeEmail(email: string) {
   return email.toLowerCase().trim();
@@ -56,13 +54,11 @@ async function ensureUserAndProfile(ctx: any, email: string) {
   if (!profile) {
     const skoolMember = await findSkoolMemberByEmail(ctx, normalizedEmail);
 
-    const isSkool = !!skoolMember;
-    const tier = isSkool ? "skool" : "public";
-    const credits = isSkool ? CREDITS_SKOOL : CREDITS_PUBLIC;
+    const tier = skoolMember ? "skool" : "public";
 
     const profileId = await ctx.db.insert("profiles", {
       userId: user._id,
-      credits,
+      credits: CREDITS_PUBLIC,
       lastResetDate: new Date().toISOString(),
       tier,
       updatedAt: Date.now(),
@@ -74,7 +70,6 @@ async function ensureUserAndProfile(ctx: any, email: string) {
     if (skoolMember && profile.tier !== "skool") {
       await ctx.db.patch(profile._id, {
         tier: "skool",
-        credits: Math.max(profile.credits || 0, CREDITS_SKOOL),
         updatedAt: Date.now(),
       });
       profile = await ctx.db.get(profile._id);
@@ -85,7 +80,7 @@ async function ensureUserAndProfile(ctx: any, email: string) {
   return { user, profile };
 }
 
-export const applyStripeCheckoutCredits = mutation({
+export const applyStripeCheckoutCredits = internalMutation({
   args: {
     eventId: v.string(),
     sessionId: v.string(),
@@ -165,11 +160,11 @@ export const applyStripeCheckoutCredits = mutation({
  *  - Pro subscription (pkgId `pro_monthly`, initial + renewal) → monthly bucket
  *    SET to 500, plan/planExpiresAt/planSource="stripe" stamped (never additive).
  *  - One-time packs (pkgId `pack_*`)                          → packCredits +=.
- *  - Unknown/legacy pkgId (e.g. old client reconcile calls)   → additive to the
- *    monthly bucket, preserving prior behavior.
+ *  - Unknown/missing pkgId (e.g. an old checkout)             → packCredits +=
+ *    `credits`. Paid credits must never land where the monthly reset wipes them.
  * Idempotent via `transactions.by_session` + `stripeEvents.by_event` (unchanged).
  */
-export const applyStripeCheckoutCreditsByEmail = mutation({
+export const applyStripeCheckoutCreditsByEmail = internalMutation({
   args: {
     eventId: v.string(),
     sessionId: v.string(),
@@ -214,12 +209,11 @@ export const applyStripeCheckoutCreditsByEmail = mutation({
     } else if (PACK_CREDITS[pkgId]) {
       decision = applyPackGrant(state, pkgId, "stripe");
     } else {
-      // Legacy / unknown pkgId (e.g. api/checkout-complete fallback with no
-      // pkgId): keep the historical additive-to-monthly-bucket behavior.
+      // Unknown pkgId: still paid for, so it goes in the bucket that never resets.
       decision = {
         action: "pack_grant",
         changed: true,
-        patch: { credits: state.credits + args.credits },
+        patch: { packCredits: state.packCredits + args.credits },
         ledgerDelta: args.credits,
         ledgerReason: "stripe_checkout",
       };
@@ -279,7 +273,7 @@ export const applyStripeCheckoutCreditsByEmail = mutation({
  *  - `transactions.by_rc_transaction` dedupes consumable (pack) grants when a
  *    store transaction is replayed under a different event id.
  */
-export const applyRevenueCatEvent = mutation({
+export const applyRevenueCatEvent = internalMutation({
   args: {
     eventId: v.string(),
     type: v.string(),
@@ -393,7 +387,7 @@ export const applyRevenueCatEvent = mutation({
   },
 });
 
-export const createStripeCheckoutPendingByEmail = mutation({
+export const createStripeCheckoutPendingByEmail = internalMutation({
   args: {
     sessionId: v.string(),
     userEmail: v.string(),

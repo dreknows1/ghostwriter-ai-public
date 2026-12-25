@@ -72,12 +72,11 @@ const ITEM_CLASS =
 interface MenuDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  onSetAiKey: () => void;
   onOpenUtility: (section: UtilitySection) => void;
   onOpenPricing: () => void;
 }
 
-export default function MenuDrawer({ isOpen, onClose, onSetAiKey, onOpenUtility, onOpenPricing }: MenuDrawerProps) {
+export default function MenuDrawer({ isOpen, onClose, onOpenUtility, onOpenPricing }: MenuDrawerProps) {
   if (!isOpen) return null;
 
   const visibleSocials = SOCIALS.filter((s) => s.url);
@@ -99,14 +98,6 @@ export default function MenuDrawer({ isOpen, onClose, onSetAiKey, onOpenUtility,
           >
             Pricing &amp; Credits
           </button>
-          {!native && (
-            <button
-              onClick={() => { onSetAiKey(); onClose(); }}
-              className={`${ITEM_CLASS} text-[#2b5be0]`}
-            >
-              Set AI Key
-            </button>
-          )}
           <button
             onClick={() => {
               openExternal('https://blog.songghost.com/home');

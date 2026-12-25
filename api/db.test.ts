@@ -16,7 +16,7 @@ vi.mock("convex/browser", () => ({
   })),
 }));
 
-import handler from "./db";
+import handler from "../server/db";
 import { mintSessionToken } from "../lib/authToken";
 
 const SECRET = "db-handler-test-secret-abcdef123456";

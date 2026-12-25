@@ -7,7 +7,7 @@
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { CopyIcon, ImageIcon, TranslateIcon, LoadingSpinner, MagicWandIcon, DownloadIcon, ShareIcon, BookmarkIcon, RefreshIcon } from './icons';
 import { SocialPack, SongInputs } from '../types';
-import { editSong } from '../services/geminiService';
+import { editSong, newMusic } from '../services/geminiService';
 import { toast, promptDialog } from './Feedback';
 import { hasEnoughCredits, COSTS } from '../services/creditService';
 import { openInSuno, openInUdio, copyText } from '../lib/nativeBridge';
@@ -29,7 +29,7 @@ interface LyricsDisplayProps {
   onSave: (title: string, prompt: string, lyrics: string, albumArt?: string, socialPack?: SocialPack) => Promise<void>;
   onAutoSaveArt?: (title: string, prompt: string, lyrics: string, albumArt?: string) => Promise<void>;
   onResizePrompt: (currentPrompt: string, action: 'shorten' | 'lengthen') => Promise<void>;
-  onGenerateArt: (title: string, prompt: string, aspectRatio: "9:16" | "1:1" | "16:9") => Promise<string>;
+  onGenerateArt: (title: string, prompt: string, aspectRatio: "9:16" | "1:1" | "16:9", lyrics: string) => Promise<string>;
   onGenerateSocial: (title: string, lyrics: string) => Promise<SocialPack>;
   onTranslate: (text: string, lang: string) => Promise<string>;
   refreshCredits?: () => Promise<void>;
@@ -37,6 +37,13 @@ interface LyricsDisplayProps {
   email: string;
   currentInputs?: SongInputs;
 }
+
+const NEW_MUSIC_FEELS = [
+  { label: 'Surprise me', feel: '' },
+  { label: 'Slower, closer', feel: 'slower, quieter and closer to the listener' },
+  { label: 'Bigger, faster', feel: 'faster, bigger and more energetic' },
+  { label: 'Stripped back', feel: 'stripped back to very few instruments' },
+];
 
 const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
     song,
@@ -59,6 +66,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
   const [isSharing, setIsSharing] = useState(false);
   const [quickEditInput, setQuickEditInput] = useState('');
   const [isQuickEditing, setIsQuickEditing] = useState(false);
+  const [isMakingMusic, setIsMakingMusic] = useState(false);
   const [isGeneratingArt, setIsGeneratingArt] = useState(false);
   const [artAspect, setArtAspect] = useState<"9:16" | "1:1" | "16:9">("9:16");
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -189,7 +197,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
 
   const handleDownloadArt = async () => {
     if (!albumArt) return;
-    const filename = `${parsed.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_art.png`;
+    const filename = `${parsed.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_art.${albumArt.startsWith('data:image/jpeg') ? 'jpg' : 'png'}`;
     if (isNative()) {
       try {
         const base64 = albumArt.split(',')[1] || albumArt;
@@ -240,12 +248,38 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
     } finally { setIsQuickEditing(false); }
   };
 
+  // The server charges for this itself, so there is no separate charge from here.
+  const handleNewMusic = async (feel: string) => {
+    if (isMakingMusic) return;
+    hapticLight();
+    const canAfford = await hasEnoughCredits(email, COSTS.EDIT_SONG);
+    if (!canAfford) { toast('Even ghosts need fuel — top up to keep the hooks coming.', 'error'); return; }
+    setIsMakingMusic(true);
+    try {
+      const res = await newMusic(currentFullSong, feel, email, currentInputs);
+      if (res) {
+        addToHistory(res);
+        toast('New musical direction ready. Your lyrics are unchanged.', 'success');
+      }
+      if (refreshCredits) await refreshCredits();
+    } catch (e: any) {
+      if (refreshCredits) refreshCredits();
+      if (e?.code === 'insufficient_credits' || e?.status === 402) {
+        toast('Even ghosts need fuel — top up to keep the hooks coming.', 'error');
+      } else {
+        toast(`New music failed: ${e?.message || 'please try again.'}`, 'error');
+      }
+    } finally {
+      setIsMakingMusic(false);
+    }
+  };
+
   const handleGenerateArtwork = async () => {
     const canAfford = await hasEnoughCredits(email, COSTS.GENERATE_ART);
     if (!canAfford) { toast('Even ghosts need fuel — top up to keep the hooks coming.', 'error'); return; }
     setIsGeneratingArt(true);
     try {
-      const art = await onGenerateArt(parsed.title, parsed.prompt, artAspect);
+      const art = await onGenerateArt(parsed.title, parsed.prompt, artAspect, parsed.lyrics);
       if (art) {
         onAlbumArtChange(art);
         if (onAutoSaveArt) {
@@ -338,6 +372,15 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
             rows={2}
             className="w-full bg-transparent mt-1.5 text-[12.5px] font-mono leading-relaxed text-[#6b6357] outline-none resize-none"
           />
+          <details className="mt-1.5 text-[12.5px] text-[#6b6357]">
+            <summary className="cursor-pointer py-2 font-bold text-[#5b5346]">How to use this in Suno</summary>
+            <ol className="list-decimal pl-5 mt-1 space-y-1.5 leading-relaxed">
+              <li>In Suno, choose Custom so you can enter lyrics and style separately.</li>
+              <li>Paste your lyrics, tags included, into the lyrics box. Paste the text above into the style box.</li>
+              <li>On Suno v6, set the Variety slider to 0. Above 0, Suno can change the style text you pasted.</li>
+              <li>Make two or three versions and keep the best melody. If they all sound alike, use "Same lyrics, new music" here.</li>
+            </ol>
+          </details>
         </div>
 
         {/* Hand-off: Suno + Udio */}
@@ -361,7 +404,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-[14px] font-extrabold">Cover art</div>
-              <div className="text-[12px] text-[#8a8272]">Generate a matching cover</div>
+              <div className="text-[12px] text-[#8a8272]">{isGeneratingArt ? 'This can take a minute or two' : 'Made from your song and artist profile'}</div>
             </div>
             <button onClick={handleGenerateArtwork} disabled={isGeneratingArt} className="bg-[#1a1a1a] text-white font-extrabold text-[12px] px-3.5 py-2.5 rounded-xl whitespace-nowrap disabled:opacity-60">
               {isGeneratingArt ? 'Generating…' : <>Generate · <b className="text-[#8fb0ff]">{COSTS.GENERATE_ART} cr</b></>}
@@ -384,6 +427,31 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
               <DownloadIcon className="!h-4 !w-4 !mr-0" /> {isNative() ? 'Save / Share art' : 'Download art'}
             </button>
           )}
+        </div>
+
+        {/* Same lyrics, new music */}
+        <div className="mt-3.5 rounded-2xl bg-[#f1ece0] border border-[#e6dcc6] p-3.5">
+          <div className="text-[14px] font-extrabold">Same lyrics, new music</div>
+          <div className="text-[12px] text-[#6b6357] leading-relaxed mt-0.5">Changes the melody, sound and delivery. Your words stay exactly as they are. {COSTS.EDIT_SONG} credit.</div>
+          <div className="grid grid-cols-2 gap-2 mt-3">
+            {NEW_MUSIC_FEELS.map(({ label, feel }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => handleNewMusic(feel)}
+                disabled={isMakingMusic || isQuickEditing}
+                className="min-h-[44px] px-2 rounded-xl text-[12.5px] font-bold bg-white border border-[#e3d8c1] text-[#5b5346] active:border-[#2b5be0] active:text-[#2b5be0] disabled:opacity-60"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="text-[12.5px] text-[#6b6357]" aria-live="polite">
+            {isMakingMusic && <span className="flex items-center gap-2 pt-3"><LoadingSpinner className="h-4 w-4 text-[#2b5be0]" /> Finding a new direction…</span>}
+            {!isMakingMusic && historyIndex > 0 && (
+              <button type="button" onClick={() => setHistoryIndex(historyIndex - 1)} className="pt-3 pb-1 underline active:text-[#1a1a1a]">Undo last change</button>
+            )}
+          </div>
         </div>
 
         {/* Action row */}
@@ -428,7 +496,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
               >
                 <TranslateIcon className="!h-4 !w-4 !mr-0" /> Translate
               </button>
-              <button onClick={handleQuickEdit} disabled={isQuickEditing} className="flex-1 py-3 rounded-xl bg-[#1a1a1a] text-white text-[12px] font-extrabold uppercase tracking-wide flex justify-center items-center disabled:opacity-60">
+              <button onClick={handleQuickEdit} disabled={isQuickEditing || isMakingMusic} className="flex-1 py-3 rounded-xl bg-[#1a1a1a] text-white text-[12px] font-extrabold uppercase tracking-wide flex justify-center items-center disabled:opacity-60">
                 {isQuickEditing ? <LoadingSpinner /> : <>Master Revision · <b className="text-[#8fb0ff] ml-1">{COSTS.EDIT_SONG} cr</b></>}
               </button>
             </div>

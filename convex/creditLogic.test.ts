@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   CREDITS_PRO,
   CREDITS_PUBLIC,
-  CREDITS_SKOOL,
   CREDITS_TRIAL,
   DAY_MS,
   PRO_GRACE_MS,
@@ -47,14 +46,14 @@ describe("computeMonthlyReset", () => {
     expect(d.credits).toBe(CREDITS_PUBLIC);
   });
 
-  it("resets a skool user to 100 on month rollover", () => {
+  it("resets a community member to the same 25", () => {
     const state: ProfileCreditState = { credits: 3, tier: "skool", lastResetDate: iso(JAN) };
     const d = computeMonthlyReset(state, FEB);
     expect(d.reset).toBe(true);
-    expect(d.credits).toBe(CREDITS_SKOOL);
+    expect(d.credits).toBe(25);
   });
 
-  // Row 14: Pro crosses UTC month pre-renewal → NOT clobbered to 25/100.
+  // Row 14: Pro crosses UTC month pre-renewal → NOT clobbered to 25.
   it("SKIPS the reset for an active Pro subscriber (never clobbers to 25)", () => {
     const state: ProfileCreditState = {
       credits: 480, // spent 20 this cycle
@@ -372,7 +371,7 @@ describe("planAvatarCharge (server-authoritative avatar spend)", () => {
   const paid: ProfileCreditState = { credits: 100, packCredits: 0, tier: "public" };
 
   it("charges the avatar cost on the FIRST avatar for a paying user", () => {
-    const p = planAvatarCharge(paid, AVATAR, { hadAvatar: false, addingAvatar: true, isOwner: false, isSkool: false });
+    const p = planAvatarCharge(paid, AVATAR, { hadAvatar: false, addingAvatar: true, isOwner: false });
     expect(p.charge).toBe(true);
     expect(p.reject).toBe(false);
     expect(p.decision!.spent).toBe(100);
@@ -380,29 +379,26 @@ describe("planAvatarCharge (server-authoritative avatar spend)", () => {
   });
 
   it("is idempotent by state: a re-save with an avatar already on file is free", () => {
-    const p = planAvatarCharge(paid, AVATAR, { hadAvatar: true, addingAvatar: true, isOwner: false, isSkool: false });
+    const p = planAvatarCharge(paid, AVATAR, { hadAvatar: true, addingAvatar: true, isOwner: false });
     expect(p.charge).toBe(false);
     expect(p.reject).toBe(false);
     expect(p.decision).toBeUndefined();
   });
 
   it("does not charge when no avatar is being added (other profile edits)", () => {
-    const p = planAvatarCharge(paid, AVATAR, { hadAvatar: false, addingAvatar: false, isOwner: false, isSkool: false });
+    const p = planAvatarCharge(paid, AVATAR, { hadAvatar: false, addingAvatar: false, isOwner: false });
     expect(p.charge).toBe(false);
     expect(p.reject).toBe(false);
   });
 
-  it("is free for skool members and for the owner", () => {
-    const skool = planAvatarCharge({ credits: 0, packCredits: 0 }, AVATAR, { hadAvatar: false, addingAvatar: true, isOwner: false, isSkool: true });
-    expect(skool.charge).toBe(false);
-    expect(skool.reject).toBe(false);
-    const owner = planAvatarCharge({ credits: 0, packCredits: 0 }, AVATAR, { hadAvatar: false, addingAvatar: true, isOwner: true, isSkool: false });
+  it("is free for the owner", () => {
+    const owner = planAvatarCharge({ credits: 0, packCredits: 0 }, AVATAR, { hadAvatar: false, addingAvatar: true, isOwner: true });
     expect(owner.charge).toBe(false);
     expect(owner.reject).toBe(false);
   });
 
   it("REJECTS (no charge, do-not-persist) when the balance can't cover the avatar", () => {
-    const p = planAvatarCharge({ credits: 40, packCredits: 0, tier: "public" }, AVATAR, { hadAvatar: false, addingAvatar: true, isOwner: false, isSkool: false });
+    const p = planAvatarCharge({ credits: 40, packCredits: 0, tier: "public" }, AVATAR, { hadAvatar: false, addingAvatar: true, isOwner: false });
     expect(p.charge).toBe(false);
     expect(p.reject).toBe(true);
     expect(p.decision).toBeUndefined();
@@ -414,7 +410,7 @@ describe("planAvatarCharge (server-authoritative avatar spend)", () => {
     let hadAvatar = false;
     let charges = 0;
     const save = () => {
-      const p = planAvatarCharge(profile, AVATAR, { hadAvatar, addingAvatar: true, isOwner: false, isSkool: false });
+      const p = planAvatarCharge(profile, AVATAR, { hadAvatar, addingAvatar: true, isOwner: false });
       if (p.charge) {
         profile.credits = p.decision!.credits;
         profile.packCredits = p.decision!.packCredits;

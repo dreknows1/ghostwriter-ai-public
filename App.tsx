@@ -3,6 +3,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AppStep, AppView, SongInputs, UserProfile } from './types';
 import { generateSong, generateAlbumArt, generateSocialPack, translateLyrics, structureImportedSong, suggestTitles } from './services/geminiService';
 import { saveSong } from './services/songService';
+import { answeredStoryQuestions, joinStory, storyQuestions, type StoryQuestion } from './services/storyHelp';
 import { getUserProfile } from './services/userService';
 import { getSession, signOut, signIn, signUp, signInWithOAuthToken, startProviderSignIn, signInWithApple, signInAsGuest, clearGuestFlag, isGuestSession } from './services/authService';
 import { getUserCredits, hasEnoughCredits, checkAffordability, COSTS, formatCredits } from './services/creditService';
@@ -12,7 +13,6 @@ import ProfileView from './components/ProfileView';
 import PricingView from './components/PricingView';
 import TermsAndPrivacy from './components/TermsAndPrivacy';
 import UtilityHub, { UtilitySection } from './components/UtilityHub';
-import ApiKeyModal from './components/ApiKeyModal';
 import MenuDrawer from './components/MenuDrawer';
 import { toast } from './components/Feedback';
 import AskAndreWidget from './components/AskAndreWidget';
@@ -62,7 +62,7 @@ const ENGLISH_GENRES = [
   'R&B', 'Hip-Hop', 'Gospel', 'Reggae', 'Afrobeats', 'Pop',
   'Country', 'Rock', 'Soul', 'Blues', 'Jazz', 'Folk', 'EDM', 'Metal',
 ];
-import { sanitizeEmail, sanitizeText, sanitizeUnknown } from './lib/sanitizeInput';
+import { LONG_TEXT, sanitizeEmail, sanitizeText, sanitizeUnknown } from './lib/sanitizeInput';
 
 
 // Generation stages (docs/DESIGN.md Part 2) — ids/keywords drive the
@@ -81,7 +81,6 @@ const GENERATION_STAGES = [
 const DEFAULT_INPUTS: SongInputs = {
   language: 'English',
   genre: '',
-  artStyle: 'Realism',
   subGenre: '',
   audioEnv: 'Studio (Clean)',
   emotion: 'Euphoric',
@@ -104,7 +103,7 @@ type RoomCard = {
 };
 type RoomPacks = Record<string, RoomCard[]>;
 
-type BuilderStepId = 'language' | 'genre' | 'room' | 'theme' | 'purpose' | 'audience' | 'voice' | 'instruments' | 'story';
+type BuilderStepId = 'language' | 'story' | 'genre' | 'room' | 'theme' | 'purpose' | 'audience' | 'voice' | 'instruments' | 'title';
 
 type GenreWorld = { themes: string[]; purposes: string[]; instruments: string[] };
 const LANGUAGE_OPTIONS = ['English', 'Spanish', 'French', 'Portuguese'];
@@ -152,7 +151,47 @@ const roomsForGenre = (packs: RoomPacks | null, genre: string): RoomCard[] => {
 };
 
 const FAST_TRACK_GENRES = ENGLISH_GENRES;
-const STORY_MAX = 600;
+const STORY_MAX = 3000;
+
+/** Keep the focused field clear of the keyboard: WKWebView doesn't always scroll it into view. */
+const keepInView = (e: React.FocusEvent<HTMLElement>) => {
+  const field = e.currentTarget; // React clears currentTarget before the next frame
+  requestAnimationFrame(() => field.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+};
+
+type StoryAnswers = Partial<Record<StoryQuestion['id'], string>>;
+
+/** Short questions about what the story has not said yet, shared by both ways of starting a song. */
+const StoryQuestions: React.FC<{
+  story: string;
+  answers: StoryAnswers;
+  onChange: (answers: StoryAnswers) => void;
+}> = ({ story, answers, onChange }) => {
+  // Ask about what is missing, but keep a question on screen once it has an answer.
+  const open = storyQuestions(story);
+  const questions = [...answeredStoryQuestions(answers, open), ...open].slice(0, 5);
+  if (!questions.length) return null;
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-[#6b6357]">
+        {story.trim() ? 'A little more detail would help. Answer any you like:' : 'Not sure where to start? Answer any of these:'}
+      </p>
+      {questions.map((q) => (
+        <label key={q.id} className="flex flex-col gap-1.5">
+          <span className="text-sm font-bold text-[#1a1a1a]">{q.ask}</span>
+          <span className="text-[13px] text-[#6b6357]">{q.example}</span>
+          <input
+            onFocus={keepInView}
+            value={answers[q.id] || ''}
+            onChange={(e) => onChange({ ...answers, [q.id]: e.target.value })}
+            maxLength={300}
+            className="w-full bg-white border border-[#e3d8c1] rounded-xl px-4 py-3 text-base text-[#1a1a1a] placeholder:text-[#a99e86] focus:border-[#2b5be0] outline-none"
+          />
+        </label>
+      ))}
+    </div>
+  );
+};
 
 /**
  * FAST_TRACK — the default Studio entry (docs/PLAN.md "Create experience").
@@ -168,13 +207,14 @@ const FastTrackCreate: React.FC<{
   onCustomize: () => void;
 }> = ({ isGenerating, credits, onGenerate, onCustomize }) => {
   const [story, setStory] = useState('');
+  const [storyAnswers, setStoryAnswers] = useState<StoryAnswers>({});
   const [genre, setGenre] = useState('');
 
   const buildInputs = (): SongInputs => ({
     ...DEFAULT_INPUTS,
     genre,
     emotion: 'Match the creative direction',
-    creativeDirection: story.trim(),
+    creativeDirection: joinStory(story, storyAnswers),
   });
 
   const pickGenre = (g: string) => {
@@ -197,11 +237,7 @@ const FastTrackCreate: React.FC<{
           value={story}
           maxLength={STORY_MAX}
           onChange={(e) => setStory(e.target.value)}
-          onFocus={(e) => {
-            // Keep the textarea clear of the keyboard on native — WKWebView doesn't
-            // always scroll focused inputs into view on its own.
-            requestAnimationFrame(() => e.currentTarget.scrollIntoView({ block: 'center', behavior: 'smooth' }));
-          }}
+          onFocus={keepInView}
           placeholder="A breakup text I never sent, but wish I had…"
           rows={5}
           className="w-full rounded-[1.4rem] p-5 text-[15px] leading-relaxed resize-none outline-none transition-all font-serif italic placeholder:font-serif placeholder:italic bg-white border border-[#e3d8c1] text-[#1a1a1a] placeholder:text-[#a99e86] focus:border-[#2b5be0]"
@@ -209,6 +245,10 @@ const FastTrackCreate: React.FC<{
         <div className="mt-2 text-right text-[11px] font-bold uppercase tracking-widest text-[#6b6357]">
           {story.length}/{STORY_MAX}
         </div>
+      </div>
+
+      <div className="mt-3 mb-6">
+        <StoryQuestions story={story} answers={storyAnswers} onChange={setStoryAnswers} />
       </div>
 
       <div className="mt-2">
@@ -245,7 +285,7 @@ const FastTrackCreate: React.FC<{
 
       <div className="mt-8">
         <p className="text-center text-[11px] font-bold uppercase tracking-widest text-[#6b6357] mb-3">
-          Uses {COSTS.GENERATE_SONG} credits · {formatCredits(credits)} left this month
+          Uses {COSTS.GENERATE_SONG} credits · {formatCredits(credits)} left
         </p>
         <button
           type="button"
@@ -270,7 +310,7 @@ const FastTrackCreate: React.FC<{
 
 /**
  * Song Builder — the guided creation flow. One composition question per screen
- * (genre → room → theme → purpose → audience → voice → story + title), big
+ * (language → story → genre → room → theme → purpose → audience → voice → hook), big
  * tappable chips that auto-advance, every step skippable ("Let Song Ghost
  * decide"), then the app puts the puzzle together into a single SongInputs.
  */
@@ -291,6 +331,7 @@ const SongBuilder: React.FC<{
   const [instruments, setInstruments] = useState<string[]>([]);
   const [title, setTitle] = useState('');
   const [story, setStory] = useState('');
+  const [storyAnswers, setStoryAnswers] = useState<StoryAnswers>({});
   // Rooms (sub-genres) from the engine; null until fetched — the room step only exists when the genre has rooms.
   const [roomPacks, setRoomPacks] = useState<RoomPacks | null>(null);
   // Per-genre questionnaire worlds (themes/purposes/instruments) from the curriculum.
@@ -356,14 +397,16 @@ const SongBuilder: React.FC<{
     : (world?.instruments || []);
   const steps: BuilderStepId[] = [
     'language',
+    'story',
     'genre',
     ...(genreRooms.length ? (['room'] as BuilderStepId[]) : []),
     'theme', 'purpose', 'audience', 'voice',
     ...(instrumentOptions.length ? (['instruments'] as BuilderStepId[]) : []),
-    'story',
+    'title',
   ];
   const stepIndex = Math.max(0, steps.indexOf(stepId));
-  const isLastStep = stepId === 'story';
+  const isLastStep = stepId === 'title';
+  const fullStory = joinStory(story, storyAnswers);
 
   const goNext = () => { hapticLight(); setCustomFor(null); setCustomDraft(''); setStepId(steps[Math.min(steps.length - 1, stepIndex + 1)]); };
   const goBack = () => { hapticLight(); setCustomFor(null); setCustomDraft(''); setStepId(steps[Math.max(0, stepIndex - 1)]); };
@@ -389,7 +432,7 @@ const SongBuilder: React.FC<{
     instrumentation: instruments.join(', '),
     // Don't let the default mood fight the user's story — the story is the law.
     emotion: 'Match the creative direction',
-    creativeDirection: story.trim(),
+    creativeDirection: fullStory,
   });
 
   const handleTitleIdeas = async () => {
@@ -397,7 +440,7 @@ const SongBuilder: React.FC<{
     setIsTitleLoading(true);
     try {
       const result = await suggestTitles(
-        { genre, subGenre, theme, purpose, audience, vocals, creativeDirection: story.trim() },
+        { genre, subGenre, theme, purpose, audience, vocals, language, creativeDirection: fullStory },
         email
       );
       // Dedupe defensively (titles are React keys) and cap at 5.
@@ -423,7 +466,8 @@ const SongBuilder: React.FC<{
     audience: { title: 'Who is this song speaking to?', caption: 'The point of view' },
     voice: { title: 'Whose voice sings it?', caption: 'Pick the lead vocal' },
     instruments: { title: 'What should we hear?', caption: `${subGenre || genre} instruments — pick up to 3, or skip` },
-    story: { title: 'Tell us the real story', caption: 'Optional — but this is what makes it YOURS' },
+    story: { title: 'Tell us the real story', caption: 'This is what makes the song yours' },
+    title: { title: 'Pick the hook', caption: 'Choose a title, write your own, or let us decide' },
   };
   const header = headers[stepId];
 
@@ -467,7 +511,7 @@ const SongBuilder: React.FC<{
     </div>
   );
 
-  /** Chip list for the simple option steps: "Let Song Ghost decide" first, picks auto-advance. */
+  /** Chip list for the simple option steps: "Let Rudy decide" first, picks auto-advance. */
   const optionChips = (step: BuilderStepId, options: string[], value: string, pick: (v: string) => void, customPlaceholder: string) => (
     <div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -670,12 +714,44 @@ const SongBuilder: React.FC<{
         <div className="flex flex-col gap-6">
           <textarea
             autoFocus
+            aria-label="Your story"
             value={story}
             onChange={(e) => setStory(e.target.value)}
             rows={6}
-            placeholder="Names, places, moments — the night you met, the song in the car, the thing they said. The more real, the better the song…"
+            placeholder="Tell it like you would tell a friend. Small, ordinary details make the best lines."
             className="w-full bg-white border-2 border-[#e3d8c1] rounded-[1.5rem] md:rounded-[2rem] p-6 md:p-8 text-base md:text-lg leading-relaxed text-[#1a1a1a] placeholder:text-[#a99e86] focus:border-[#2b5be0] outline-none resize-none shadow-[0_10px_30px_rgba(90,70,30,0.06)]"
           />
+
+          <StoryQuestions story={story} answers={storyAnswers} onChange={setStoryAnswers} />
+          <button
+            type="button"
+            onClick={goNext}
+            className="w-full py-5 rounded-[1.5rem] text-sm font-black uppercase tracking-widest text-white active:scale-[0.99] transition-all"
+            style={{ background: 'linear-gradient(150deg,#3f78ff,#2b5be0 55%,#6a3cf0)', boxShadow: '0 14px 30px rgba(47,91,224,0.3)' }}
+          >
+            {fullStory ? 'Continue' : 'Continue without a story'}
+          </button>
+        </div>
+      )}
+
+      {stepId === 'title' && (
+        <div className="flex flex-col gap-6">
+          <input
+            aria-label="Your own title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={80}
+            placeholder="Your own title, or leave empty"
+            className="w-full bg-white border border-[#e3d8c1] rounded-xl px-5 py-4 text-base text-[#1a1a1a] placeholder:text-[#a99e86] focus:border-[#2b5be0] outline-none"
+          />
+          {!fullStory && (
+            <p className="text-center text-sm text-[#8a5a00]">
+              There's no story yet, so this song could be about anyone.{' '}
+              <button type="button" onClick={() => setStepId('story')} className="underline font-bold active:text-[#1a1a1a]">
+                Add a story
+              </button>
+            </p>
+          )}
 
           <div className="flex justify-center">
             <button
@@ -687,7 +763,7 @@ const SongBuilder: React.FC<{
               {isTitleLoading && (
                 <span className="inline-block w-4 h-4 border-2 border-[#2b5be0]/30 border-t-[#2b5be0] rounded-full animate-spin" aria-hidden="true" />
               )}
-              {isTitleLoading ? 'Thinking…' : 'Get title ideas'}
+              {isTitleLoading ? 'Thinking…' : fullStory ? 'Get hook ideas from my story' : 'Get hook ideas'}
             </button>
           </div>
 
@@ -728,7 +804,7 @@ const SongBuilder: React.FC<{
           <button
             onClick={() => onGenerate(buildInputs())}
             disabled={isGenerating}
-            className="w-full py-6 md:py-7 rounded-[2rem] text-base md:text-xl font-black text-white uppercase tracking-[0.12em] md:tracking-[0.2em] transition-all active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full py-6 md:py-7 px-4 rounded-[2rem] text-[15px] md:text-xl font-black text-white uppercase tracking-[0.06em] md:tracking-[0.2em] transition-all active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
             style={{ background: 'linear-gradient(150deg,#3f78ff,#2b5be0 55%,#6a3cf0)', boxShadow: '0 14px 30px rgba(47,91,224,0.3)' }}
           >
             {isGenerating ? 'GENERATING…' : `CREATE MY SONG (${COSTS.GENERATE_SONG} CREDITS)`}
@@ -759,8 +835,6 @@ export const App: React.FC = () => {
   const generationInFlightRef = useRef(false);
   // Lets the user cancel an in-flight generation from the generating screen.
   const abortGenerationRef = useRef<AbortController | null>(null);
-  // When the key modal is opened by the Generate gate, this resumes generation after save.
-  const pendingGenerateAfterKeyRef = useRef(false);
   // B2 debounce: guards the session-expired handler so a burst of parallel 401s
   // triggers exactly ONE signOut()+toast until the next successful login.
   const sessionExpiredHandlingRef = useRef(false);
@@ -784,7 +858,6 @@ export const App: React.FC = () => {
   const [loadedSongId, setLoadedSongId] = useState<string | null>(null);
   const [credits, setCredits] = useState<number>(0);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
   const [utilitySection, setUtilitySection] = useState<UtilitySection>('invite');
   const [utilityReturnView, setUtilityReturnView] = useState<AppView>(AppView.LANDING);
   const [termsReturnView, setTermsReturnView] = useState<AppView>(AppView.AUTH);
@@ -885,7 +958,6 @@ export const App: React.FC = () => {
         const c = await getUserCredits(data.session.user.email || '');
         setCredits(c);
         await loadHeaderAvatar(data.session.user.email || '');
-        promptForGeminiApiKeyIfMissing(data.session.user.email || '');
       }
     } catch (e: any) {
       const message = String(e?.message || '');
@@ -918,37 +990,11 @@ export const App: React.FC = () => {
     }
   };
 
-  const hasGeminiKey = () =>
-    typeof window !== 'undefined' &&
-    !!(window.localStorage.getItem('songghost_gemini_api_key') || '').trim();
-
-  // Soft first-run nudge. Only skool-tier (community) members must bring their own
-  // Gemini key — public users use the app's key, so we don't nag them.
-  const promptForGeminiApiKeyIfMissing = useCallback(async (email?: string) => {
-    if (typeof window === 'undefined') return;
-    if (hasGeminiKey()) return;
-    try {
-      if (email) {
-        const profile = await getUserProfile(email);
-        if (String(profile?.tier || '').toLowerCase() !== 'skool') return;
-      }
-    } catch {
-      // If we can't determine tier, fall through and nudge (safe default).
-    }
-    setIsApiKeyModalOpen(true);
-  }, []);
-
-  const handleManageGeminiApiKey = useCallback(() => {
-    setIsApiKeyModalOpen(true);
-  }, []);
-
-  // Listen for service-layer requests to open the API key modal
-  // (e.g. when a Gemini-backed call fails with an auth error mid-flight).
+  // Members no longer bring their own Gemini key, so don't leave old ones on the phone.
   useEffect(() => {
-    const handler = () => setIsApiKeyModalOpen(true);
-    window.addEventListener('songghost:openApiKeyModal', handler);
-    return () => window.removeEventListener('songghost:openApiKeyModal', handler);
+    try { window.localStorage.removeItem('songghost_gemini_api_key'); } catch { /* storage blocked */ }
   }, []);
+
 
   // Session expiry: when apiFetch sees a 401 with X-Session-Invalid (missing or
   // expired session bearer — e.g. an existing web user who has no token yet), it
@@ -1062,7 +1108,6 @@ export const App: React.FC = () => {
             const c = await getUserCredits(data.session.user.email || '');
             setCredits(c);
             await loadHeaderAvatar(data.session.user.email || '');
-            promptForGeminiApiKeyIfMissing(data.session.user.email || '');
           }
         } catch (e: any) {
           setAuthError(e?.message || 'OAuth sign in failed');
@@ -1083,7 +1128,6 @@ export const App: React.FC = () => {
         setView(AppView.LANDING); // Default to Landing Dashboard
         getUserCredits(sess.user.email || '').then(c => setCredits(c));
         loadHeaderAvatar(sess.user.email || '');
-        promptForGeminiApiKeyIfMissing(sess.user.email || '');
 
         const status = search.get('status');
         const sessionId = search.get('session_id');
@@ -1129,26 +1173,14 @@ export const App: React.FC = () => {
       const sourceInputs = overrides || inputs;
       // Where to land if generation fails — back to the lane the user came from.
       const returnStep = AppStep.FAST_TRACK;
-      const cleanedInputs = sanitizeUnknown(sourceInputs);
+      const cleanedInputs = sanitizeUnknown(sourceInputs, LONG_TEXT);
 
-      // Fetch the profile once, up front: it's the authoritative source for tier and is
-      // reused by generateSong below (no extra fetch).
+      // Fetched once here and passed to generateSong below.
       let profile: UserProfile | null = null;
       try {
           profile = await getUserProfile(session.user.email || '');
       } catch {
-          // Non-fatal — public users can still generate with the app's key.
-      }
-
-      // Gate: skool-tier (community) members must supply their own Gemini key or the
-      // generation pipeline fails server-side. Block BEFORE spending any credits, prompt
-      // for the key, and auto-resume generation once they save it.
-      const isSkool = String(profile?.tier || '').toLowerCase() === 'skool';
-      if (isSkool && !hasGeminiKey()) {
-          generationInFlightRef.current = false;
-          pendingGenerateAfterKeyRef.current = true;
-          setIsApiKeyModalOpen(true);
-          return;
+          // Non-fatal: a song can be written without the profile.
       }
 
       const afford = await checkAffordability(session.user.email || '', COSTS.GENERATE_SONG);
@@ -1219,20 +1251,6 @@ export const App: React.FC = () => {
   const handleCancelGeneration = () => {
       hapticLight();
       abortGenerationRef.current?.abort();
-  };
-
-  // Closing the key modal clears any pending auto-resume so a later unrelated save
-  // can't spuriously kick off a generation.
-  const closeApiKeyModal = () => {
-      setIsApiKeyModalOpen(false);
-      pendingGenerateAfterKeyRef.current = false;
-  };
-  // If the modal was opened by the Generate gate, resume generation once a key is saved.
-  const onApiKeySaved = () => {
-      if (pendingGenerateAfterKeyRef.current) {
-          pendingGenerateAfterKeyRef.current = false;
-          handleGenerate();
-      }
   };
 
   const handleStartOver = () => {
@@ -1367,7 +1385,6 @@ export const App: React.FC = () => {
             setView(AppView.LANDING);
             const c = await getUserCredits(data.session.user.email || '');
             setCredits(c);
-            promptForGeminiApiKeyIfMissing(data.session.user.email || '');
           }
       } catch (e: any) {
           setAuthError(e?.message || 'Authentication failed');
@@ -1384,22 +1401,14 @@ export const App: React.FC = () => {
       if (!session) return;
       if (generationInFlightRef.current) return;
       generationInFlightRef.current = true;
-      const cleanedInputs = sanitizeUnknown(inputs);
+      const cleanedInputs = sanitizeUnknown(inputs, LONG_TEXT);
 
-      // Fetch profile up front (authoritative tier + reused below).
+      // Fetched once here and reused below.
       let profile: UserProfile | null = null;
       try {
           profile = await getUserProfile(session.user.email || '');
       } catch {
-          // Non-fatal for public users.
-      }
-
-      // Same key gate as Generate: skool members must supply their own Gemini key.
-      const isSkool = String(profile?.tier || '').toLowerCase() === 'skool';
-      if (isSkool && !hasGeminiKey()) {
-          generationInFlightRef.current = false;
-          setIsApiKeyModalOpen(true);
-          return;
+          // Non-fatal: the import works without the profile.
       }
 
       // Cost of "Structuring" is treated as a FULL GENERATION (5 credits) as it builds the song.
@@ -1493,7 +1502,7 @@ export const App: React.FC = () => {
               {isNative() ? null : communityCodeValidated ? (
                 <div className="mb-6 rounded-xl border border-emerald-500/50 bg-emerald-50 px-5 py-4 text-center animate-fade-in">
                   <p className="text-emerald-700 font-black text-sm uppercase tracking-widest mb-1">Community Access Unlocked</p>
-                  <p className="text-emerald-600 text-xs font-semibold">Community Discount Active — 100 monthly credits + 50% off all purchases</p>
+                  <p className="text-emerald-600 text-xs font-semibold">You're signed up as a community member</p>
                 </div>
               ) : showCommunityCode ? (
                 <div className="mb-6 animate-fade-in rounded-xl border border-[#c9d3f5] bg-[#eef2ff] p-3">
@@ -1626,6 +1635,16 @@ export const App: React.FC = () => {
                     required
                     minLength={8}
                   />
+                  {!isSignUpMode && (
+                    // Google/Apple/community accounts hold no password until they set one.
+                    <button
+                      type="button"
+                      onClick={() => openExternal('https://www.songghost.com/set-password')}
+                      className="block text-left mt-2 py-2 text-sm text-[#6b6357] underline underline-offset-2 active:text-[#1a1a1a]"
+                    >
+                      Forgot password, or never set one?
+                    </button>
+                  )}
                 </div>
                 <button
                   disabled={isAuthLoading}
@@ -1689,7 +1708,6 @@ export const App: React.FC = () => {
           </div>
           </div>
         </div>
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
       </>
     );
   }
@@ -1699,7 +1717,6 @@ export const App: React.FC = () => {
         <>
           <TermsAndPrivacy onBack={() => setView(termsReturnView)} />
           <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1720,7 +1737,6 @@ export const App: React.FC = () => {
             />
           </div>
           <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1735,7 +1751,6 @@ export const App: React.FC = () => {
             onOpenTerms={() => { setTermsReturnView(AppView.PRICING); setView(AppView.TERMS); }}
           />
           {/* Help widget intentionally omitted on the paywall — it overlapped Restore/Terms (M6). */}
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1753,7 +1768,6 @@ export const App: React.FC = () => {
             setStep(AppStep.SONG_DISPLAYED);
           }} onBack={() => setView(AppView.LANDING)} onSignOut={() => signOut().then(() => { setSession(null); setView(AppView.AUTH); setHeaderAvatarUrl(null); })} onProfileUpdate={(updated) => setHeaderAvatarUrl(updated?.avatar_url || null)} onBuyCredits={() => setView(AppView.PRICING)} onCreateNew={() => { setView(AppView.STUDIO); setStep(AppStep.FAST_TRACK); setInputs(DEFAULT_INPUTS); }} />
           <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1892,9 +1906,6 @@ export const App: React.FC = () => {
 
                        {/* Footer */}
                        <div className="mt-auto pt-8 flex items-center justify-center gap-6">
-                         {!isNative() && (
-                           <button onClick={handleManageGeminiApiKey} className="text-[11px] font-bold text-[#8a8272] uppercase tracking-widest active:text-[#1a1a1a] transition-colors">Set AI Key</button>
-                         )}
                          <button onClick={() => signOut().then(() => { setSession(null); setView(AppView.AUTH); })} className="text-[11px] font-bold text-[#6b6357] uppercase tracking-widest active:text-[#1a1a1a] transition-colors">Sign Out</button>
                        </div>
                      </div>
@@ -1903,7 +1914,6 @@ export const App: React.FC = () => {
              <MenuDrawer
                isOpen={isMenuOpen}
                onClose={() => setIsMenuOpen(false)}
-               onSetAiKey={handleManageGeminiApiKey}
                onOpenUtility={(section) => openUtility(section, AppView.LANDING)}
                onOpenPricing={() => setView(AppView.PRICING)}
              />
@@ -1911,7 +1921,6 @@ export const App: React.FC = () => {
         {/* Help widget intentionally omitted in Studio — it overlapped the create CTA
             and the Open-in-Suno button on the result screen (M6 / task #24). Help is
             still reachable from the menu. */}
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
         </>
       );
   }
@@ -1970,7 +1979,6 @@ export const App: React.FC = () => {
       <MenuDrawer
         isOpen={isMenuOpen}
         onClose={() => setIsMenuOpen(false)}
-        onSetAiKey={handleManageGeminiApiKey}
         onOpenUtility={(section) => openUtility(section, AppView.STUDIO)}
         onOpenPricing={() => setView(AppView.PRICING)}
       />
@@ -1988,13 +1996,13 @@ export const App: React.FC = () => {
                 onSave={handleSave}
                 onAutoSaveArt={handleAutoSaveArt}
                 onResizePrompt={async () => {}}
-                onGenerateArt={async (t, p, aspectRatio) => generateAlbumArt(
+                onGenerateArt={async (t, p, aspectRatio, lyrics) => generateAlbumArt(
                   t,
                   p,
-                  `${inputs.artStyle || 'Realism'}`,
                   aspectRatio,
                   `${session?.user?.email || ''}`,
-                  headerAvatarUrl || undefined
+                  // The artist's picture, art style, vibe and bio are read from their saved profile on the server.
+                  { lyrics, creativeDirection: [inputs.creativeDirection, inputs.scene, inputs.mundaneObjects].filter(Boolean).join('\n') }
                 )}
                 onGenerateSocial={async (t, l) => generateSocialPack(t, l, `${session?.user?.email || ''}`)}
                 onTranslate={(txt, lang) => translateLyrics(txt, lang, `${session?.user?.email || ''}`)}
@@ -2077,7 +2085,6 @@ export const App: React.FC = () => {
       </div>
     </div>
     <AskAndreWidget email={session?.user?.email || ''} />
-    <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={closeApiKeyModal} onSaved={onApiKeySaved} />
     </>
   );
 };

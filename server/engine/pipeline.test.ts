@@ -127,6 +127,7 @@ function scriptedGenerate(opts?: { badDrafts?: boolean; abstractImageFirst?: boo
       }
       throw new Error(`unexpected plan prompt: ${prompt.slice(0, 60)}`);
     }
+    if (kind === "edit") return "[]"; // the line editor finds nothing to change
     writes.push(prompt);
     if (opts?.badDrafts) return "not a song at all, just prose with no format";
     // The writer prompt states the hook as either "is FIXED: X" (user title) or

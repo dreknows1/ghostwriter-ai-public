@@ -1,164 +1,110 @@
-# SongGhost iOS — PLAN v1.0 (final; reconciles CEO/Eng/Design reviews, 2026-07-11)
+# PLAN — SongGhost landing page + /app migration
 
-Inputs: BRIEF.md, AUDIT-IOS.md, DESIGN.md. Review verdicts: CEO = selectively
-expand; Eng = architecture sound with 4 seams (not 3) + credit-system fix
-required; Design = FAST_TRACK quick mode is the default create rail.
+Read with `BRIEF.md` (audience, positioning, approved copy deck) and
+`DESIGN-RESEARCH.md` (reference set, motion playbook, type ramp, anti-patterns).
 
-## Architecture: Capacitor shell, one codebase, four seams
+## Architecture
 
-- Capacitor 7 + `@capacitor/ios` on the existing Vite project; `dist/` is webDir.
-  Web deploys (Vercel) and iOS builds (Xcode) from the SAME source. iOS release =
-  `npm run build && npx cap sync ios` + archive.
-- The ONLY places web/iOS fork:
-  1. `lib/platform.ts` — `isNative()`, `isIOS()`.
-  2. `lib/api.ts` — base-URL wrapper. Web: relative. Native: `VITE_API_BASE`
-     (https://www.songghost.com). MUST cover all call sites:
-     `services/authService.ts:20,37,54,71`, `services/geminiService.ts:43,163`,
-     `services/creditService.ts:16`, `components/PricingView.tsx:33,53`,
-     `App.tsx:830`.
-  3. `services/entitlementService.ts` — payments interface (below).
-  4. `lib/nativeBridge.ts` — post-purchase refresh (RevenueCat purchase/
-     CustomerInfo listener → re-fetch credits; replaces web's `?status=success`
-     URL-param reconcile at `App.tsx:767-846`, which stays web-only).
-- Server: CORS explicit origin allowlist (`capacitor://localhost`,
-  `https://www.songghost.com`) on Vercel fns — never `*`.
+`songghost.com` currently serves the Vite SPA from `dist/`. That same `dist/` is
+Capacitor's `webDir` for the iOS app, so the SPA **cannot** be rebased to `/app/` —
+it would break the iOS bundle, and it would drag the landing page's video into the
+app binary.
 
-## Pre-wrap hardening (launch blockers; also improve web)
-1. CDN Tailwind → build-time package (config out of index.html).
-2. Self-host Manrope/Unbounded (bundled woff2).
-3. Remove vestigial AI-Studio importmap from index.html.
+Instead the deploy output is composed at build time:
 
-## Credits & payments (fixes a live bug; Stripe aligned to same model)
+```
+vite build            -> dist/            (unchanged, byte-for-byte; iOS unaffected)
+landing/              -> hand-written static marketing page
+scripts/build-site.mjs-> site/            (what Vercel serves)
 
-Current bug (verified): monthly reset at `convex/app.ts:410-428` hard-overwrites
-credits to 25/100 and cannot recognize a subscriber (`profiles.tier` is only
-public|skool, schema.ts:23); Stripe renewals are additive on a different clock;
-pack credits are wiped at rollover.
+site/index.html        landing page                songghost.com
+site/app/index.html    the SPA                     songghost.com/app
+site/assets/*          Vite chunks (absolute refs, so /app resolves them)
+site/brand/*           logo + Rudy artwork
+site/media/*           landing video + product footage
+site/fonts/*           self-hosted Unbounded + Manrope
+site/privacy.html      unchanged
+```
 
-New model (applies to BOTH stores):
-- Schema (`profiles`): add `plan?: "free"|"pro"`, `planExpiresAt?: number`,
-  `planSource?: "stripe"|"revenuecat"`, `packCredits?: number` (never reset).
-  Existing `credits` = monthly-allowance bucket.
-- Reset: `proActive = plan==="pro" && planExpiresAt > now`;
-  baseline = proActive ? 500 : skool ? 100 : 25. Calendar reset SKIPS active Pro
-  (their refill comes from renewal events). `packCredits` untouched.
-- Spend (`spendCreditsByEmail`): monthly bucket first, then packCredits.
-- RevenueCat grant path: `api/revenuecat-webhook.ts` (bearer
-  `REVENUECAT_WEBHOOK_SECRET`; app_user_id = login email) → Convex
-  `billing:applyRevenueCatEvent` — idempotent via new `rcEvents` table
-  (by_event index, mirrors stripeEvents) + `rcTransactionId` on transactions.
-  Event map: INITIAL_PURCHASE/RENEWAL/UNCANCELLATION → plan=pro, expiry, bucket
-  set-to-500; NON_RENEWING_PURCHASE → packCredits += pack size;
-  CANCELLATION → no change; EXPIRATION/BILLING_ISSUE → plan=free after expiry,
-  never zero credits; REFUND → claw back, clamp ≥0.
-- Stripe path updated to match (renewal = set-to-500, not additive). No
-  migration machinery — subscriber base negligible (owner decision).
-- Products (RevenueCat): `sg_pro_monthly` $24.99 w/ 7-DAY FREE TRIAL;
-  consumables `sg_pack_50` ($4.99, the FEATURED first purchase), `sg_pack_100`,
-  `sg_pack_250`.
-- Offer structure (CEO): free 25 credits usable before any ask; paywall appears
-  on spend-block, not at the door; starter pack featured above Pro.
-- Guideline 3.1.1: iOS build contains ZERO references to web purchasing or
-  Skool discounts (entitlementService strips; verified in QA row 23).
-- App Review: Restore Purchases button; StoreKit-sourced prices on paywall.
+`vercel.json` sets `outputDirectory: "site"` and rewrites `/app`, `/app/`, and
+`/app/*` to `/app/index.html`. `/api/*` functions are untouched.
 
-## Auth on iOS (v1 = email/password + Sign in with Apple ONLY)
-- Google/Discord/Facebook/Microsoft: web-only. Cutting Google removes the
-  native OAuth-redirect seam and the guideline 4.8 trigger is satisfied by
-  Apple's presence.
-- Sign in with Apple: `@capacitor-community/apple-sign-in` native sheet →
-  NEW server endpoint verifying identity token against Apple JWKS
-  (iss appleid.apple.com, aud = iOS bundle id com.songghost.app, nonce check,
-  relay-email handling) → upsert by email. Do NOT reuse api/oauth/callback.ts
-  (its decodeJwtEmail does no signature verification).
-- SECURITY FIX (in scope, pre-existing): `api/auth.ts` `action:"oauth"` mints a
-  session for any bare email — replace with signed single-use token
-  (HMAC email+nonce+exp) minted by the OAuth callback / Apple verify endpoint;
-  add rate limiting (lib/rateLimit.ts exists, unused here); CORS allowlist.
-- Session storage → Capacitor Preferences behind authService interface
-  (incl. intro-seen flag).
+### Migration hazards and how each is handled
 
-## Generation resilience (GC decision — no spike; designed fallback)
-- Risk: SSE generation (server/ai.ts maxDuration 300) dies if app backgrounds
-  >~30s (WKWebView suspension). Mitigation v1:
-  1. `@capacitor-community/keep-awake` during GENERATING state.
-  2. Generation idempotency key: retry/resume after failure never double-spends
-     credits (spend recorded against the key).
-  3. On foreground with a dead stream: auto-retry with same key; ghost-voiced
-     "reconnecting the séance" state.
-- QA rows 25-26 validate on device. If real-world failure rate is bad →
-  fast-follow: server-side job persistence (pending-song record, server saves on
-  completion, client polls). Explicitly OUT of v1 build.
-- Verify Vercel plan supports maxDuration 300 + streaming on
-  ghostwriter-ai-public (eng risk #6) before build completes.
+| Hazard | Handling |
+|---|---|
+| `api/oauth/callback.ts` redirects to `/?oauth_token=…` | **Left alone.** The landing page bounces those params to `/app`. Changing the API would also change behaviour for the shipped iOS build. |
+| `api/create-checkout-session.ts` returns to `/?status=success&session_id=…` | Same bounce. No Stripe dashboard change needed. |
+| `App.tsx` rewrote the URL to `/` after OAuth and after checkout | Fixed — all three `replaceState` calls now preserve `window.location.pathname`, so a signed-in user is never moved off `/app`. |
+| Invite links `origin/?ref=CODE` | `?ref` is **not** read from the URL by the app (it's a form field), so these can land on the marketing page. No bounce needed. |
+| Preview deployments couldn't build | `check-auth-env.mjs` now fails closed on production only; previews warn and build. |
 
-## Create experience (design + CEO convergence)
-- FAST_TRACK (`AppStep.FAST_TRACK`, types.ts:21 — designed but never built;
-  App.tsx:1702 always renders full SongBuilder) becomes the DEFAULT create
-  screen on all platforms: story textarea + genre chip row + "Let Ghost decide"
-  defaults + Create. `buildInputs()` (App.tsx:254-268) already treats '' as
-  ghost-decides. Full 9-step wizard stays, behind "Customize every detail".
-- Result screen hierarchy inverted: "Open in Suno" (deep link `suno://` /
-  universal link, fallback share sheet + clipboard) is the hero action;
-  Save Record secondary.
-- Rating prompt (SKStoreReviewController via capacitor plugin) after first
-  successful song. Smart App Banner meta tag on songghost.com (web change).
-- Strip on native: "Set AI Key" (MenuDrawer + LANDING footer), referral/earn
-  hub, blog links out via @capacitor/browser.
+### The legacy-param bounce
 
-## Native-feel layer (guideline 4.2)
-- Safe areas (viewport-fit=cover + env() insets), status bar, splash + icon
-  from brand/ ghost logo, haptics on step transitions/generation-complete/copy,
-  kill hover-only affordances (126 sites — audit §6), pressed states,
-  keyboard handling for story/lyrics editing, wizard transitions
-  (framer-motion), blob downloads → @capacitor/share + Filesystem,
-  window.open → @capacitor/browser, clipboard → @capacitor/clipboard.
-- Visual direction: decided by design shotgun (DESIGN.md Part 2). Constraints:
-  move OFF the purple-gradient/glassmorphism slop (theme.css:27-74); keep
-  Manrope/Unbounded; ghost personality moments (generating copy, empty states,
-  toasts) per design review.
+`landing/index.html` runs this **before** anything renders:
 
-## Store/ops
-- Bundle ID com.songghost.app; ASC app "SongGhost". ASC API key
-  ~/.app-store-keys/AuthKey_F233C7SK2J.p8 for uploads/metadata; IAP products +
-  offer codes via ASC UI. Privacy labels: email, purchases, user content, no
-  tracking. Account deletion already in-app. ASO: no "Suno"/"Udio" in
-  name/subtitle (hidden keywords only). Phased release: Skool community first.
+```js
+if (/[?&](oauth_token|oauth_error|status|session_id)=/.test(location.search))
+  location.replace('/app/' + location.search + location.hash);
+```
 
-## Test matrix (30 rows — execute in QA stage)
-| # | Area | Scenario | Expected |
-|---|------|----------|----------|
-| 1 | Happy | Fresh install → email signup → quick-create → song → saved → copy | Persists; clipboard OK in WKWebView |
-| 2 | Happy | Returning user cold-launch, session in Preferences | LANDING, credits fetched, no re-login |
-| 3 | Auth | Apple sign-in first time | Native sheet; JWKS-verified; aud=bundle id; upserted |
-| 4 | Auth | Apple returning (relay email) | Same account, no dup profile |
-| 5 | Auth | Apple "Hide My Email" | Relay address binds credits/songs |
-| 6 | Auth | (web reg) Google OAuth on web unchanged | Works as today |
-| 7 | Auth | Cancel Apple sheet mid-flow | Graceful, back to AUTH, no partial session |
-| 8 | Sec | POST /api/auth {action:"oauth",email:other} | REJECTED without signed token |
-| 9 | Auth | Email/pw over CORS from capacitor://localhost | 200; 401 wrong pw; rate-limited brute force |
-| 10 | Pay | Buy sg_pack_50 sandbox | +50 exactly once; webhook idempotent |
-| 11 | Pay | RC webhook redelivered same event id | rcEvents dedupe, no double grant |
-| 12 | Pay | Pro sub sandbox purchase | plan=pro, expiry set, bucket=500 |
-| 13 | Pay | Sandbox RENEWAL | Bucket set-to-500, not additive |
-| 14 | Pay | Pro crosses UTC month pre-renewal | NOT clobbered to 25/100 |
-| 15 | Pay | Pack credits across month rollover | packCredits survive |
-| 16 | Pay | Monthly bucket empty, packs remain | Spend draws from packCredits |
-| 17 | Pay | CANCELLATION (auto-renew off) | Credits kept until expiry |
-| 18 | Pay | EXPIRATION past period end | plan=free; credits not zeroed |
-| 19 | Pay | REFUND of a pack | Clawed back, clamped ≥0 |
-| 20 | Pay | Restore Purchases on reinstall | Sub re-recognized |
-| 21 | Pay | Purchase → immediate balance check | Optimistic UI, reconciles, no stuck 0 |
-| 22 | Gate | 9 credits, song costs 10 | Blocked with paywall CTA, no charge |
-| 23 | Gate | iOS build purchase surfaces | ZERO web-pricing/Skool-discount references (3.1.1) |
-| 24 | Offline | Airplane-mode launch | No white screen; graceful errors |
-| 25 | Bkgd | Background 60-120s mid-generation | Completes or auto-resumes, no double charge |
-| 26 | Bkgd | Screen lock + Low Power mid-stream | Keep-awake prevents; retry clean |
-| 27 | Native | Notch/Dynamic Island safe areas; no hover-hidden actions | Correct insets; all actions reachable |
-| 28 | Native | Album art save via Share/Filesystem | Photos/share sheet works |
-| 29 | WebReg | Stripe ?status=success reconcile on web | Unchanged |
-| 30 | WebReg | Web bundle free of Capacitor/RC imports | Tree-shaken, isNative() guards hold |
+Deliberately excludes `ref`. Uses `replace` so it leaves no history entry.
 
-## Branch plan
-New branch `ios-app` off `logo-update-clean` (clean tree). Verify which branch
-Vercel prod deploys from before merge planning.
+## Page structure (approved)
+
+Adapted from DESIGN-RESEARCH, with two overrides:
+
+- **No social-proof band.** We have no verified App Store rating or real reviews.
+  Inventing them is off the table; an empty proof band is worse than none.
+- **No scroll-scrubbed hero video.** The hero is a mood loop, not a product scrub.
+  Scrubbing buys nothing here and is the memo's own top mobile-jank risk.
+
+1. **Hero** — full-bleed Rudy loop, mask-revealed H1, dual CTA.
+2. **The prompts** — three real things someone would type.
+3. **Meet Rudy** — the craft argument, character-led.
+4. **How it works** — three steps, sticky-pinned, **real captured product footage**.
+5. **Features** — six, from the copy deck.
+6. **Who it's for** — three archetypes.
+7. **Closing CTA** + footer (logo, ©, Privacy).
+
+CTAs appear three times: hero, after the demo, closing.
+
+## Non-negotiables
+
+- Cream `#F7F3EA`, ink `#1a1a1a`, accent `#2b5be0`,
+  CTA `linear-gradient(150deg,#3f78ff,#2b5be0 55%,#6a3cf0)`.
+- Unbounded headlines, Manrope body, both self-hosted (`landing/fonts/`).
+- App Store: `https://apps.apple.com/us/app/id6789995320`. Web app: `/app`.
+- Every product image/clip is real captured footage.
+- No framework, no build step for the landing page — plain HTML/CSS/JS.
+- Respect `prefers-reduced-motion` everywhere.
+
+## Test matrix — results
+
+Executed against the preview deployment of `landing-page`, not localhost.
+
+| # | Check | Result |
+|---|---|---|
+| 1 | `GET /` | ✅ 200, landing page |
+| 2 | `GET /app` | ✅ 200, SPA boots to the auth screen, no console errors |
+| 3 | `GET /app/`, `/app/deep/link` | ✅ 200, same SPA, no 404 |
+| 4 | App Store CTA | ✅ resolves to `/us/app/songghost-ai-songwriting/id6789995320`, 200 |
+| 5 | Web app CTA | ✅ navigates to `/app`, SPA boots |
+| 6 | `/?oauth_token=…` | ✅ bounces to `/app/?oauth_token=…`; app consumes it, then cleans the URL **to `/app/`, not `/`** — which is the App.tsx fix working |
+| 7 | `/?status=success&session_id=…` | ✅ bounces with the query intact |
+| 7b | `/?status=live`, `/?ref=CODE` | ✅ stay on the landing page (regex tightened after the audit) |
+| 8 | `/privacy.html` | ✅ 200 |
+| 9 | `/brand/songghost-logo.png` | ✅ 200 (SPA depends on it) |
+| 10 | Mobile 390×844 | ✅ `scrollWidth == clientWidth`, every element within 20–370px, all 13 tap targets ≥44px |
+| 10b | 320px | ✅ no overflow, no masthead collision (was a real bug; fixed) |
+| 11 | `prefers-reduced-motion` | ✅ no video attaches, typed line resolves complete, caret retired, nothing left invisible |
+| 12 | Weight | ✅ above-fold ≈200 KB; hero video 874 KB desktop / 317 KB mobile |
+| 13 | iOS build untouched | ✅ `dist/` is byte-for-byte what it was; the landing tree never enters it |
+| 14 | Production after merge | see below |
+
+### Known gap
+
+`AUTH_TOKEN_SECRET` is set for the Production environment only, so authenticated
+API routes 500 **on previews**. Everything above is verified; a full signed-in
+session is only exercisable on production. Adding a *different* secret to the
+Preview environment would close this — see the note in `scripts/check-auth-env.mjs`.

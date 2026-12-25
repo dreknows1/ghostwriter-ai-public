@@ -6,8 +6,8 @@ export default defineSchema({
     email: v.string(),
     passwordHash: v.optional(v.string()),
     passwordSalt: v.optional(v.string()),
-    // Sign in with Apple stable subject (H2). Set on the first Apple sign-in and
-    // used to resolve the account on repeats when Apple omits the email claim.
+    // Sign in with Apple stable subject. Set on the first Apple sign-in and used
+    // to resolve the account on repeats when Apple omits the email claim.
     appleSub: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.optional(v.number()),
@@ -23,7 +23,6 @@ export default defineSchema({
     bio: v.optional(v.string()),
     preferredVibe: v.optional(v.string()),
     preferredArtStyle: v.optional(v.string()),
-    // Monthly-allowance bucket (reset on calendar rollover; see convex/creditLogic.ts).
     credits: v.number(),
     lastResetDate: v.optional(v.string()),
     tier: v.optional(v.string()), // "public" | "skool"
@@ -58,14 +57,14 @@ export default defineSchema({
   transactions: defineTable({
     userId: v.id("users"),
     stripeSessionId: v.string(),
-    // RevenueCat store transaction id — dedupes consumable (pack) grants across
-    // webhook redeliveries. Absent on Stripe rows.
-    rcTransactionId: v.optional(v.string()),
     item: v.string(),
     amountCents: v.number(),
     creditsGranted: v.number(),
     status: v.string(),
     createdAt: v.number(),
+    // RevenueCat store transaction id — dedupes consumable (pack) grants across
+    // webhook redeliveries. Absent on Stripe rows.
+    rcTransactionId: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
     .index("by_session", ["stripeSessionId"])
@@ -94,6 +93,11 @@ export default defineSchema({
     userId: v.id("users"),
     amount: v.number(),
     status: v.string(), // "spent" | "refunded"
+    // Optional: rows written before these fields existed don't have them.
+    action: v.optional(v.string()), // paid action the key was charged for
+    packAmount: v.optional(v.number()), // part of `amount` drawn from packCredits
+    attempts: v.optional(v.number()), // requests admitted on this charge
+    failures: v.optional(v.number()), // how many of them failed
     createdAt: v.number(),
     updatedAt: v.optional(v.number()),
   }).index("by_key", ["key"]),
@@ -145,6 +149,28 @@ export default defineSchema({
     active: v.boolean(),
     createdAt: v.number(),
   }).index("by_code", ["code"]),
+
+  // The Prompt Book nurture sequence. GoHighLevel cannot create workflows
+  // through its API — confirmed against the API, HighLevel's own idea board and
+  // their in-product AI — so the schedule lives here and GHL only does the
+  // sending. Every message still goes out from the verified domain and lands in
+  // the contact's GHL conversation, so the CRM view is unchanged.
+  //
+  // ghlContactId is captured at signup precisely so this never needs to read
+  // contacts back: the app's GHL token has contacts.write but no read scope.
+  nurtureSubscribers: defineTable({
+    email: v.string(),
+    firstName: v.optional(v.string()),
+    ghlContactId: v.string(),
+    // Day offsets in nurtureEmails.ts are measured from this.
+    startedAt: v.number(),
+    // Highest email number sent. 0 = enrolled, nothing sent yet.
+    lastSent: v.number(),
+    lastSentAt: v.optional(v.number()),
+    status: v.string(), // "active" | "completed" | "stopped"
+  })
+    .index("by_email", ["email"])
+    .index("by_status", ["status"]),
 
   blogAuthors: defineTable({
     email: v.string(),

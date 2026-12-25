@@ -22,7 +22,7 @@ vi.mock("convex/browser", () => ({
   })),
 }));
 
-import handler from "./auth-apple";
+import handler from "../server/auth-apple";
 
 const SECRET = "apple-handler-test-secret-abcdef123456";
 let ipCounter = 0;

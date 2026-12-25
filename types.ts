@@ -35,7 +35,6 @@ export enum AppView {
 export interface SongInputs {
   language?: string;
   genre?: string;
-  artStyle?: string;
   subGenre?: string;
   instrumentation?: string;
   audioEnv?: string;
@@ -53,6 +52,9 @@ export interface SongInputs {
   purpose?: string;
   audience?: string;
   title?: string;
+  /** what this writer's last songs used, so the next one differs (filled in on send) */
+  recentMelodies?: string[];
+  recentTitles?: string[];
 }
 
 export interface UserProfile {
@@ -63,7 +65,9 @@ export interface UserProfile {
   bio?: string;
   preferred_vibe?: string;
   preferred_art_style?: string; // New field for art style preference
-  credits: number;
+  credits: number; // monthly allowance only — use credits_total for the balance
+  pack_credits?: number; // purchased credits, never reset
+  credits_total?: number;
   last_reset_date?: string; // ISO String for monthly reset tracking
   tier?: 'public' | 'skool' | string;
 }

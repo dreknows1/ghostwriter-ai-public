@@ -3,7 +3,6 @@ import React, { useState, useEffect } from 'react';
 import { LoadingSpinner } from './icons';
 import { Rudy } from './Rudy';
 import { toast } from './Feedback';
-import { apiFetch } from '../lib/api';
 import { isNative } from '../lib/platform';
 import { createEntitlementService } from '../services/entitlementService';
 import { refreshEntitlements } from '../lib/nativeBridge';
@@ -73,7 +72,6 @@ const isNetworkError = (e: any): boolean => {
 const PricingView: React.FC<PricingViewProps> = ({ email, onClose, onPurchaseComplete, onOpenTerms }) => {
     const [processingId, setProcessingId] = useState<PlanId | null>(null);
     const [selected, setSelected] = useState<PlanId>('pack_50');
-    const [userTier, setUserTier] = useState<string>('public');
     // StoreKit-localized price strings keyed by native product id (sg_*), fetched
     // once on mount on native. Empty on web or when the fetch fails, in which
     // case the hardcoded USD literals in PRODUCTS render as before.
@@ -115,25 +113,6 @@ const PricingView: React.FC<PricingViewProps> = ({ email, onClose, onPurchaseCom
 
     /** Localized Pro renewal price for the disclosure line. */
     const proRenewalPrice = nativePrices['sg_pro_monthly'] || '$24.99';
-
-    useEffect(() => {
-        const fetchTier = async () => {
-            try {
-                const res = await apiFetch('/api/db', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'getUserProfileByEmail', payload: { email } }),
-                });
-                const json = await res.json();
-                if (json.data?.tier) setUserTier(json.data.tier);
-            } catch (e) {
-                console.error('Failed to fetch tier:', e);
-            }
-        };
-        fetchTier();
-    }, [email]);
-
-    const isSkool = userTier === 'skool';
 
     const handleContinue = async () => {
         const plan = PRODUCTS[selected];
@@ -216,11 +195,6 @@ const PricingView: React.FC<PricingViewProps> = ({ email, onClose, onPurchaseCom
                 <p className="mt-2 text-[13px] text-[#6b6357] leading-relaxed px-2">
                     Unlimited access to the full genre curriculum. No séance required.
                 </p>
-                {isSkool && !isNative() && (
-                    <div className="mt-3 inline-block rounded-full px-4 py-1.5" style={{ backgroundColor: '#e7edff', border: '1px solid #c9d6ff' }}>
-                        <span className="text-[#2b5be0] text-xs font-bold uppercase tracking-widest">Community Member — 25% off subscription</span>
-                    </div>
-                )}
             </div>
 
             <div className="mt-6 flex flex-col gap-2.5">

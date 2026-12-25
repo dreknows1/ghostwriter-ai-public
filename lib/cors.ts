@@ -1,12 +1,12 @@
 /**
- * Server-side CORS helper with an explicit origin allowlist (docs/PLAN.md
- * "Architecture" — CORS explicit origin allowlist, never `*`).
+ * Server-side CORS helper with an explicit origin allowlist (never `*`).
  *
- * The Capacitor iOS shell serves the app from `capacitor://localhost`, so the
- * Vercel functions it calls (`/api/auth`, `/api/db`, `/api/ai`) are genuinely
- * cross-origin and must opt that origin in. We echo back ONLY the exact matched
- * origin (never a wildcard), always set `Vary: Origin` so caches key on it, and
- * answer preflight `OPTIONS` requests.
+ * This is a WEB-ONLY hotfix. In normal operation the app is served from the same
+ * origin as its `/api/*` functions, so CORS is not exercised at all. The
+ * allowlist exists as defense-in-depth: if a request ever arrives cross-origin
+ * (e.g. the Vercel preview domain vs the custom domain) we echo back ONLY the
+ * exact matched origin, always set `Vary: Origin` so caches key on it, and
+ * answer preflight `OPTIONS` requests. We never fall back to a wildcard.
  *
  * Structural req/res types keep this unit-testable without a live Vercel
  * runtime while remaining assignable from VercelRequest / VercelResponse.
@@ -16,7 +16,7 @@ export const CORS_ALLOWLIST: readonly string[] = [
   "https://www.songghost.com",
   "https://songghost.com",
   "https://ghostwriter-ai-public.vercel.app",
-  "capacitor://localhost",
+  "capacitor://localhost", // iOS Capacitor shell (WKWebView origin)
   "http://localhost:5173", // Vite dev server
 ];
 
@@ -60,8 +60,8 @@ export function applyCors(req: CorsRequestLike, res: CorsResponseLike): void {
       "Access-Control-Allow-Headers",
       "Content-Type, Authorization, x-gemini-api-key"
     );
-    // Let the cross-origin (Capacitor) client READ the session-expiry signal so
-    // it can distinguish an expired session from a bad-password 401 and re-login.
+    // Let a cross-origin client READ the session-expiry signal so it can
+    // distinguish an expired session from a bad-password 401 and re-login.
     res.setHeader("Access-Control-Expose-Headers", "X-Session-Invalid");
     res.setHeader("Access-Control-Max-Age", "86400");
   }

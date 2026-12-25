@@ -44,7 +44,7 @@ const TermsAndPrivacy: React.FC<TermsAndPrivacyProps> = ({ onBack }) => {
 
               <div>
                 <strong className="text-[#1a1a1a] block mb-2 uppercase tracking-wide text-xs">4. Usage Limits</strong>
-                <p>Free accounts include 25 monthly credits and a storage limit of 25 songs. Community members receive 100 monthly credits, and one-time top-up packages are available for additional usage.</p>
+                <p>Free accounts, including community members, get 25 monthly credits and a storage limit of 25 songs. One-time top-up packages are available for additional usage.</p>
               </div>
 
               <div>
@@ -79,7 +79,8 @@ const TermsAndPrivacy: React.FC<TermsAndPrivacyProps> = ({ onBack }) => {
                 <strong className="text-[#1a1a1a] block mb-2 uppercase tracking-wide text-xs">2. Third-Party Services</strong>
                 <p className="mb-2">We utilize trusted third-party providers:</p>
                 <ul className="list-none space-y-2 pl-2">
-                    <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-[#8a8272]"></div> Google Gemini (AI Logic)</li>
+                    <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-[#8a8272]"></div> OpenAI (Lyrics & Cover Art, including your profile picture when it is used in a cover)</li>
+                    <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-[#8a8272]"></div> Google Gemini (Backup AI for Text)</li>
                     <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-[#8a8272]"></div> Convex / Managed Database (App Data)</li>
                     <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-[#8a8272]"></div> Stripe (Billing & Payments)</li>
                     <li className="flex items-center gap-2"><div className="w-1.5 h-1.5 rounded-full bg-[#8a8272]"></div> Vercel (Hosting)</li>

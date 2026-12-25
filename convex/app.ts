@@ -1,9 +1,11 @@
-import { mutation, query, internalMutation } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
-import { CREDITS_PUBLIC, CREDITS_SKOOL, UNLIMITED_CREDITS, CREATE_AVATAR_COST, isOwnerEmail } from "./constants";
+import { CREDITS_PUBLIC, UNLIMITED_CREDITS, CREATE_AVATAR_COST, isOwnerEmail } from "./constants";
 import {
   computeMonthlyReset,
   computeSpend,
+  classifyGenerationKey,
+  planGenerationRefund,
   planKeyedSpend,
   planAvatarCharge,
   isValidSpendAmount,
@@ -55,14 +57,12 @@ async function ensureUserAndProfile(ctx: any, emailRaw: string) {
     // Check if user is a Skool member by email whitelist
     const skoolMember = await findSkoolMemberByEmail(ctx, email);
 
-    const isSkool = !!skoolMember;
-    const tier = isSkool ? "skool" : "public";
-    const credits = isSkool ? CREDITS_SKOOL : CREDITS_PUBLIC;
+    const tier = skoolMember ? "skool" : "public";
 
     const now = new Date().toISOString();
     const profileId = await ctx.db.insert("profiles", {
       userId: user._id,
-      credits,
+      credits: CREDITS_PUBLIC,
       lastResetDate: now,
       tier,
       updatedAt: Date.now(),
@@ -72,10 +72,8 @@ async function ensureUserAndProfile(ctx: any, emailRaw: string) {
   if (profile) {
     const skoolMember = await findSkoolMemberByEmail(ctx, email);
     if (skoolMember && profile.tier !== "skool") {
-      const upgradedCredits = Math.max(profile.credits || 0, CREDITS_SKOOL);
       await ctx.db.patch(profile._id, {
         tier: "skool",
-        credits: upgradedCredits,
         updatedAt: Date.now(),
       });
       profile = await ctx.db.get(profile._id);
@@ -148,7 +146,7 @@ async function qualifyAndRewardReferral(ctx: any, referredUserId: any) {
   });
 }
 
-export const getUserProfileByEmail = query({
+export const getUserProfileByEmail = internalQuery({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const { user, profile, email } = await getExistingUserAndProfile(ctx, args.email);
@@ -173,7 +171,7 @@ export const getUserProfileByEmail = query({
   },
 });
 
-export const upsertUserProfileByEmail = mutation({
+export const upsertUserProfileByEmail = internalMutation({
   // C2: `credits` and `last_reset_date` are NOT client-writable. Letting the
   // client set its own credit balance was free-unlimited-credits. Credits mutate
   // ONLY via the webhook / spend / monthly-reset paths. Profile edits are limited
@@ -192,7 +190,7 @@ export const upsertUserProfileByEmail = mutation({
 
     // ── Server-authoritative avatar-creation charge ────────────────────────────
     // The client no longer deducts for the avatar (that was client-trust). The
-    // FIRST time a non-owner, non-member sets an avatar (empty→present) we charge
+    // FIRST time a non-owner sets an avatar (empty→present) we charge
     // CREATE_AVATAR here. State-based idempotency: once an avatar is on file a
     // re-save never re-charges. Insufficient balance ⇒ persist the OTHER fields
     // but leave the avatar unset and flag the client to route to the paywall.
@@ -206,7 +204,6 @@ export const upsertUserProfileByEmail = mutation({
         hadAvatar: !!prevAvatar,
         addingAvatar: !!nextAvatar,
         isOwner: isOwnerEmail(email),
-        isSkool: String(profile.tier || "").toLowerCase() === "skool",
       }
     );
 
@@ -239,10 +236,15 @@ export const upsertUserProfileByEmail = mutation({
     const creditsAfter =
       avatarPlan.charge && avatarPlan.decision ? avatarPlan.decision.credits : profile.credits;
 
+    const packCreditsAfter =
+      avatarPlan.charge && avatarPlan.decision ? avatarPlan.decision.packCredits : profile.packCredits ?? 0;
+
     return {
       id: user._id,
       email,
       credits: creditsAfter,
+      pack_credits: packCreditsAfter,
+      credits_total: (creditsAfter ?? 0) + packCreditsAfter,
       avatarCharged: avatarPlan.charge,
       avatarRejected: avatarPlan.reject,
       ...(avatarPlan.reject ? { code: "insufficient_credits" } : {}),
@@ -250,24 +252,23 @@ export const upsertUserProfileByEmail = mutation({
   },
 });
 
-export const setProfileTier = mutation({
+export const setProfileTier = internalMutation({
   args: { email: v.string(), tier: v.string() },
   handler: async (ctx: any, args: any) => {
     const { profile } = await ensureUserAndProfile(ctx, args.email);
-    const isSkool = args.tier === "skool";
-    const credits = isSkool ? CREDITS_SKOOL : CREDITS_PUBLIC;
 
+    // Runs on every member sign-in, so it must never add credits: signing in
+    // again would be a free refill.
     await ctx.db.patch(profile._id, {
       tier: args.tier,
-      credits: Math.max(profile.credits, credits),
       updatedAt: Date.now(),
     });
 
-    return { tier: args.tier, credits: Math.max(profile.credits, credits) };
+    return { tier: args.tier, credits: profile.credits };
   },
 });
 
-export const isSkoolMemberByEmail = query({
+export const isSkoolMemberByEmail = internalQuery({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const email = normalizeEmail(args.email);
@@ -287,7 +288,6 @@ export const enforceSkoolTiersFromMembers = internalMutation({
       membersSeen: 0,
       usersMatched: 0,
       profilesUpgraded: 0,
-      creditsRaised: 0,
       missingUsers: 0,
     };
 
@@ -314,21 +314,16 @@ export const enforceSkoolTiersFromMembers = internalMutation({
         .first();
       if (!profile) continue;
 
-      const targetCredits = Math.max(profile.credits || 0, CREDITS_SKOOL);
-      const needsTier = profile.tier !== "skool";
-      const needsCredits = targetCredits !== profile.credits;
-      if (!needsTier && !needsCredits) continue;
+      if (profile.tier === "skool") continue;
 
       if (!dryRun) {
         await ctx.db.patch(profile._id, {
           tier: "skool",
-          credits: targetCredits,
           updatedAt: Date.now(),
         });
       }
 
       summary.profilesUpgraded += 1;
-      summary.creditsRaised += Math.max(0, targetCredits - (profile.credits || 0));
     }
 
     return summary;
@@ -428,7 +423,7 @@ export const auditSkoolTierMismatches = internalMutation({
         shouldBeSkoolButNoProfile.push(email);
         continue;
       }
-      if (profile.tier !== "skool" || (profile.credits || 0) < CREDITS_SKOOL) {
+      if (profile.tier !== "skool") {
         shouldBeSkoolButPublic.push(email);
       }
     }
@@ -457,7 +452,7 @@ export const auditSkoolTierMismatches = internalMutation({
  * active-Pro subscribers are skipped so a UTC month rollover never clobbers
  * their bucket, and packCredits are never touched by the reset.
  */
-export const getCreditsByEmail = mutation({
+export const getCreditsByEmail = internalMutation({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const { profile } = await ensureUserAndProfile(ctx, args.email);
@@ -505,7 +500,7 @@ export const getCreditsByEmail = mutation({
  * Spends `amount` credits from the monthly bucket first, then packCredits.
  * Returns the new total spendable balance (number) for backward compatibility.
  */
-export const spendCreditsByEmail = mutation({
+export const spendCreditsByEmail = internalMutation({
   args: { email: v.string(), amount: v.number(), reason: v.string() },
   handler: async (ctx: any, args: any) => {
     // Owner accounts: spends are no-ops — unlimited credits, never charged.
@@ -545,10 +540,10 @@ export const spendCreditsByEmail = mutation({
  * Idempotent on `idempotencyKey`: a `spentKeys` row (status "spent") means this
  * generation was already charged — a retried/dropped SSE stream or the
  * stream→classic fallback (two POSTs, one generation) proceeds without
- * double-charging. `charged` distinguishes a first-time deduction from a dedupe
- * so the server refunds on failure only the charge it actually created.
+ * double-charging. A key covers one retry of the SAME paid request and nothing
+ * else (classifyGenerationKey); anything beyond that returns `key_rejected`.
  */
-export const spendCreditsStrictByEmail = mutation({
+export const spendCreditsStrictByEmail = internalMutation({
   args: {
     email: v.string(),
     amount: v.number(),
@@ -563,7 +558,11 @@ export const spendCreditsStrictByEmail = mutation({
     const existingKey = key
       ? await ctx.db.query("spentKeys").withIndex("by_key", (q: any) => q.eq("key", key)).first()
       : null;
-    const keySeen = !!existingKey && existingKey.status === "spent";
+    const keyState = classifyGenerationKey(
+      existingKey,
+      { userId: profile.userId, amount: args.amount, action: args.reason },
+      Date.now()
+    );
 
     const plan = planKeyedSpend(
       {
@@ -575,14 +574,18 @@ export const spendCreditsStrictByEmail = mutation({
         tier: profile.tier,
       },
       args.amount,
-      { keySeen, isOwner }
+      { keySeen: keyState === "retry", keyRejected: keyState === "rejected", isOwner }
     );
 
     if (!plan.proceed) {
       return { ok: false, charged: false, reason: plan.reason, available: plan.available, total: plan.available };
     }
     if (!plan.charged) {
-      // Owner or an already-charged key: allow generation, deduct nothing.
+      // Owner or an already-charged key: allow generation, deduct nothing. Count
+      // the retry so the key can't be used again and again.
+      if (!isOwner && existingKey) {
+        await ctx.db.patch(existingKey._id, { attempts: (existingKey.attempts ?? 1) + 1 });
+      }
       return {
         ok: true,
         charged: false,
@@ -606,16 +609,23 @@ export const spendCreditsStrictByEmail = mutation({
       createdAt: now,
     });
     if (key) {
+      const charge = {
+        amount: decision.spent,
+        packAmount: Math.max(0, (profile.packCredits || 0) - decision.packCredits),
+        action: args.reason,
+        status: "spent",
+        attempts: 1,
+        failures: 0,
+      };
       if (existingKey) {
         // A previously-refunded key being re-charged (failed attempt retried
         // with the same key) — flip it back to "spent".
-        await ctx.db.patch(existingKey._id, { status: "spent", amount: decision.spent, updatedAt: now });
+        await ctx.db.patch(existingKey._id, { ...charge, updatedAt: now });
       } else {
         await ctx.db.insert("spentKeys", {
           key,
           userId: profile.userId,
-          amount: decision.spent,
-          status: "spent",
+          ...charge,
           createdAt: now,
         });
       }
@@ -632,14 +642,13 @@ export const spendCreditsStrictByEmail = mutation({
 });
 
 /**
- * Reverses a keyed generation charge when the generation fails after credits
- * were spent. Idempotent: refunds only a `spentKeys` row currently in "spent"
- * status (flipping it to "refunded"); a redelivery, an unknown key, or an
- * already-refunded key is a safe no-op. The refund lands in the monthly bucket
- * (the spend drew monthly-first), which the next calendar reset re-baselines
- * anyway.
+ * Records a failed generation on a charged key and reverses the charge once every
+ * request it covered has failed (see planGenerationRefund). Call it once per
+ * failed request, whether that request was charged or was a free retry. Refunds
+ * only the caller's own `spentKeys` row in "spent" status (flipping it to
+ * "refunded"); an unknown, foreign or already-refunded key is a safe no-op.
  */
-export const refundGenerationByKey = mutation({
+export const refundGenerationByKey = internalMutation({
   args: { email: v.string(), idempotencyKey: v.string(), reason: v.optional(v.string()) },
   handler: async (ctx: any, args: any) => {
     if (isOwnerEmail(args.email)) return { ok: true, refunded: 0 };
@@ -650,9 +659,19 @@ export const refundGenerationByKey = mutation({
     if (!row || row.status !== "spent") return { ok: true, refunded: 0 };
 
     const { profile } = await ensureUserAndProfile(ctx, args.email);
+    if (row.userId !== profile.userId) return { ok: true, refunded: 0 };
+
+    const plan = planGenerationRefund(row);
+    if (!plan.refund) {
+      // Another request on this charge may still deliver the song.
+      await ctx.db.patch(row._id, { failures: plan.failures });
+      return { ok: true, refunded: 0 };
+    }
+
     const now = Date.now();
     await ctx.db.patch(profile._id, {
-      credits: (profile.credits || 0) + row.amount,
+      credits: (profile.credits || 0) + plan.credits,
+      packCredits: (profile.packCredits || 0) + plan.packCredits,
       updatedAt: now,
     });
     await ctx.db.insert("creditLedger", {
@@ -662,12 +681,12 @@ export const refundGenerationByKey = mutation({
       metadata: { idempotencyKey: key },
       createdAt: now,
     });
-    await ctx.db.patch(row._id, { status: "refunded", updatedAt: now });
+    await ctx.db.patch(row._id, { status: "refunded", failures: plan.failures, updatedAt: now });
     return { ok: true, refunded: row.amount };
   },
 });
 
-export const getSongsByEmail = query({
+export const getSongsByEmail = internalQuery({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const { user, email } = await getExistingUserAndProfile(ctx, args.email);
@@ -691,7 +710,7 @@ export const getSongsByEmail = query({
   },
 });
 
-export const getSongCountByEmail = query({
+export const getSongCountByEmail = internalQuery({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const { user } = await getExistingUserAndProfile(ctx, args.email);
@@ -704,7 +723,7 @@ export const getSongCountByEmail = query({
   },
 });
 
-export const saveSongByEmail = mutation({
+export const saveSongByEmail = internalMutation({
   args: {
     email: v.string(),
     title: v.string(),
@@ -751,7 +770,7 @@ export const saveSongByEmail = mutation({
   },
 });
 
-export const deleteSongById = mutation({
+export const deleteSongById = internalMutation({
   // `email` is forced to the session token's email by the API proxy; deletion is
   // scoped to a song the acting user owns (closes the id-based IDOR in C1).
   args: { songId: v.string(), email: v.string() },
@@ -767,7 +786,7 @@ export const deleteSongById = mutation({
   },
 });
 
-export const deleteAllSongsByEmail = mutation({
+export const deleteAllSongsByEmail = internalMutation({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const { user } = await ensureUserAndProfile(ctx, args.email);
@@ -780,7 +799,7 @@ export const deleteAllSongsByEmail = mutation({
   },
 });
 
-export const getTransactionsByEmail = query({
+export const getTransactionsByEmail = internalQuery({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const { user } = await getExistingUserAndProfile(ctx, args.email);
@@ -802,7 +821,7 @@ export const getTransactionsByEmail = query({
   },
 });
 
-export const deleteAccountByEmail = mutation({
+export const deleteAccountByEmail = internalMutation({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const email = normalizeEmail(args.email);
@@ -827,7 +846,7 @@ export const deleteAccountByEmail = mutation({
   },
 });
 
-export const getOrCreateReferralCodeByEmail = mutation({
+export const getOrCreateReferralCodeByEmail = internalMutation({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const { user } = await ensureUserAndProfile(ctx, args.email);
@@ -848,7 +867,7 @@ export const getOrCreateReferralCodeByEmail = mutation({
   },
 });
 
-export const claimReferralCodeByEmail = mutation({
+export const claimReferralCodeByEmail = internalMutation({
   args: { email: v.string(), code: v.string() },
   handler: async (ctx: any, args: any) => {
     const { user } = await ensureUserAndProfile(ctx, args.email);
@@ -876,7 +895,7 @@ export const claimReferralCodeByEmail = mutation({
   },
 });
 
-export const getReferralSummaryByEmail = query({
+export const getReferralSummaryByEmail = internalQuery({
   args: { email: v.string() },
   handler: async (ctx: any, args: any) => {
     const { user } = await getExistingUserAndProfile(ctx, args.email);

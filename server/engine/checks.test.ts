@@ -99,9 +99,9 @@ describe("runChecks — a clean draft", () => {
     // artist-names-in-suno always runs; banned-phrases and central-image only when
     // their opts are supplied (not in OPTS here).
     expect(report.checks.map((c) => c.id)).toEqual([
-      "format", "leaked-labels", "story-fidelity", "hook-placement", "title-hook",
+      "format", "leaked-labels", "story-fidelity", "story-names", "hook-placement", "title-hook",
       "chorus-consistency", "metric-parallel", "nursery-rhyme", "word-density", "verse-advance",
-      "artist-names-in-suno",
+      "stock-ideas", "artist-names-in-suno",
     ]);
     const severity = (id: string) => getCheck(report, id).severity;
     for (const id of ["format", "leaked-labels", "story-fidelity", "hook-placement", "chorus-consistency", "artist-names-in-suno"]) {

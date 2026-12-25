@@ -1,8 +1,8 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
-import { CREDITS_PUBLIC, CREDITS_SKOOL } from "./constants";
+import { CREDITS_PUBLIC } from "./constants";
 
-export const getCredits = query({
+export const getCredits = internalQuery({
   args: { userId: v.id("users") },
   handler: async (ctx: any, args: any) => {
     const profile = await ctx.db
@@ -14,7 +14,7 @@ export const getCredits = query({
   },
 });
 
-export const spendCredits = mutation({
+export const spendCredits = internalMutation({
   args: {
     userId: v.id("users"),
     amount: v.number(),
@@ -50,7 +50,7 @@ export const spendCredits = mutation({
   },
 });
 
-export const grantMonthlyCredits = mutation({
+export const grantMonthlyCredits = internalMutation({
   args: { userId: v.id("users") },
   handler: async (ctx: any, args: any) => {
     const profile = await ctx.db
@@ -66,22 +66,19 @@ export const grantMonthlyCredits = mutation({
 
     if (!shouldReset) return profile.credits;
 
-    const isSkool = profile.tier === "skool";
-    const monthlyCredits = isSkool ? CREDITS_SKOOL : CREDITS_PUBLIC;
-
     await ctx.db.patch(profile._id, {
-      credits: monthlyCredits,
+      credits: CREDITS_PUBLIC,
       lastResetDate: now.toISOString(),
       updatedAt: Date.now(),
     });
 
     await ctx.db.insert("creditLedger", {
       userId: args.userId,
-      delta: monthlyCredits - (profile.credits || 0),
+      delta: CREDITS_PUBLIC - (profile.credits || 0),
       reason: "monthly_reset",
       createdAt: Date.now(),
     });
 
-    return monthlyCredits;
+    return CREDITS_PUBLIC;
   },
 });
