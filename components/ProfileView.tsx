@@ -21,7 +21,7 @@ interface ProfileViewProps {
 
 type Tab = 'overview' | 'profile' | 'wallet' | 'history';
 
-const ART_STYLES = [
+export const ART_STYLES = [
     "Cinematic Realism",
     "Cyberpunk / Neon",
     "Anime / Manga",
