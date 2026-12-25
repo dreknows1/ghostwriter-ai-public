@@ -117,6 +117,7 @@ describe("covers come from the song", () => {
     await makeCover({ ...SONG, aspectRatio: "16:9" });
     await makeCover({ ...SONG, aspectRatio: "1:1" });
     expect(h.imageCalls.map((c) => c.size)).toEqual(["1536x864", "1024x1024"]);
+    expect(h.writerSaw[0]).toContain("Shape of the cover: 16:9");
   });
 
   it("tries once more after a hiccup", async () => {
@@ -180,6 +181,7 @@ describe("covers follow the artist's profile", () => {
     await makeCover(SONG);
     expect(h.writerSaw[0]).toMatch(/Look: the full outfit/);
     expect(h.writerSaw[0]).toMatch(/Pose: body, hands and eyes/);
+    expect(h.writerSaw[0]).toMatch(/never use a place, job or object from the bio/);
     expect(imagePrompt()).toContain("styled shoot");
     expect(imagePrompt()).toContain("follow the Lettering line");
     for (const seen of [h.writerSaw[0], imagePrompt()]) {

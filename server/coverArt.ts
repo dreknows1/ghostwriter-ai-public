@@ -35,8 +35,9 @@ This must pass as a real photograph of a real person, taken by a sought-after mu
 - The artist has presence and holds the picture. The pose has a clear shape and attitude, with weight in the body and something definite for the hands to do. Never just standing there with hands in pockets, and never a stock-photo smile.
 - The styling is worn exactly as planned: real garments with real fabric, fit, seams and folds. Hair and makeup are done for the shoot and still look like hair and skin.
 - Strong composition: one clear shape that reads at once, a deliberate crop or angle, and foreground, background or empty space used with intent.
+- Only what the plan names is in view. No added plants, flowers, fruit, mugs, towels, rugs or other props to fill space.
 - The light has a direction and a shape. Shadows are allowed to go dark. It comes from something that could really be there or from one photographer's lamp.
-- Skin keeps its pores, uneven tone, fine hairs and shine. No smoothing, no plastic glow, and no exaggerated texture.
+- Skin is unretouched: pores, uneven tone, faint lines under the eyes, fine hairs and real shine, clear to see at this distance. The face is a particular person's, slightly uneven, not a model's in an advert. No smoothing, no plastic glow, and no exaggerated texture.
 - No smoke, sparkles, floating particles, glowing edges, lens flare or fake blur. No teal-and-orange tint and no brown or sepia wash.
 `.trim();
 
@@ -112,13 +113,14 @@ Vibe: ${artist.vibe || "(not given)"}
 Bio: ${artist.bio || "(not given)"}
 `.trim();
 
-export function coverScenePrompt(song: CoverSong, artist: CoverArtist): string {
+export function coverScenePrompt(song: CoverSong, artist: CoverArtist, ratio: string): string {
   return `
 You are the creative director for a song's cover. You plan the shoot: the idea, the place, the styling, the pose, the light and the lettering. The artist is the person in it.
 
 THE ARTIST, in their own words
 ${about(artist)}
 Art style they chose: ${artist.look.name}
+Shape of the cover: ${ratio} (width:height)
 
 THE SONG
 Title: ${song.title}
@@ -130,8 +132,8 @@ Work out how the person singing feels by the END of this song. That attitude is 
 
 Rules:
 - One strong visual idea taken from this song, simple enough to say in a sentence. It can be a real moment from the story or a bold image that stands for it, and a real place and a real person could be photographed doing it, unless the art style they chose is not a realistic one.
-- The place has character: shape, colour, texture or scale that adds to the idea. It fits the song and the artist. Never a plain hallway, blank office, empty bedroom or bare wall with nothing done to it.
-- Style the artist like a stylist who knows them. A complete look with one statement piece, chosen from their vibe, their bio and this song's genre and attitude. Name the cut, fabric and colour of each piece. A plain T-shirt, jacket and trousers is not a look.
+- The place has character: shape, colour, texture or scale that adds to the idea. It comes from what this song says or feels like. The bio tells you who the artist is and how they carry themselves; never use a place, job or object from the bio as the setting or the outfit unless the lyrics mention it. Clean and looked-after, with no peeling paint or decay as a shortcut to character. Never a plain hallway, blank office, empty bedroom or bare wall with nothing done to it.
+- Style the artist like a stylist who knows them. A complete look with one statement piece, chosen from their vibe, their bio and this song's genre and attitude. Name the cut, fabric and colour of each piece. Take it from how artists in this genre really dress for a cover today, with some edge, not from a clothing catalogue. A plain T-shirt, jacket and trousers is not a look. Name the jewellery, or say none.
 - Hair and makeup are part of the look.
 - The pose shows the attitude through the whole body. Say what the hands are doing and where the eyes go. Straight into the camera is welcome when the song is defiant.
 - Pick two or three colours that belong together and let them run through the clothes, the place and the light. Not teal and orange, and not everything black, grey or beige.
@@ -150,17 +152,17 @@ Place: where, and what gives it character
 Look: the full outfit, with cut, fabric and colour, plus shoes or jewellery if they show
 Hair and makeup: how they are worn
 Pose: body, hands and eyes
-Light: where it comes from, its direction, and how hard or soft
+Light: one main light, where it comes from, its direction, and how hard or soft. Not warm on one side and blue on the other
 Colours: the two or three colours
 Framing: how close, from what angle, and where the artist sits in the frame
-Lettering: the typeface character, size, colour and position of the title
+Lettering: the typeface character, size, colour and position of the title, chosen for this song's sound and attitude. Wide, thin, serif, italic, lowercase, tightly packed or huge and cropped close are all open; narrow cream block capitals are the lazy answer
 Feeling: two or three words, true to the end of the song
 `.trim();
 }
 
 const PHOTO_GUIDANCE = `
 The attached picture is the artist. The person on the cover must be recognisably the same person: same face shape, features, complexion, hair, age and build.
-Use it only for who they are. Take the pose, clothes, hairstyle, makeup, jewellery, expression, light and place from the plan above, never from the picture.
+Use it only for who they are. Take the pose, clothes, hairstyle, makeup, jewellery, expression, light and place from the plan above, never from the picture. Leave out any earrings, necklace or other jewellery in the picture that the plan does not name.
 `.trim();
 const REAL_SKIN = "If the attached picture is retouched, filtered or computer-made, keep the likeness but show that person as a real camera would, with real skin.";
 
