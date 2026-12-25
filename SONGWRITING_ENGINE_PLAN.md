@@ -198,6 +198,33 @@ pass 7" idea was noise (a coin-flip engine passes it 1 time in 6). The honest ve
 
 ---
 
+## Addendum, 2026-12-24: songwriting and melody fixes
+
+Three things here depart from the plan above. Founder approved all three on 2026-12-24.
+
+- **Step 5, "never rewrite".** Before the checks run, a line editor may now replace single
+  generic lines (8 at most). Code accepts a swap only if it fits the line's length and rhyme,
+  adds no stock idea and invents no name or number. The title hook and any line the writer
+  typed or pasted are never touched. If the editor fails, the draft ships as it was.
+- **One extra write.** A song that passes but has a fixable weakness gets one more try. The
+  user still receives one song.
+- **Builder order.** The story now comes right after language, before genre, and the title is
+  the last step. Every step can still be skipped.
+
+Also new: every song gets its own melody plan (`server/engine/melody.ts`), chosen away from the
+writer's last few songs. The writer prompt and the Suno prompt both use it. Room rules still win.
+
+**Model change (section 5).** The writer, the line editor and the engine moved from GPT-4.1, which
+OpenAI switches off on 14 January 2027, to `gpt-6.2-sol`. It is also the stand-in if a chosen
+model is switched off. The founder chose it on 2026-12-24 after a blind test of 8 stories and 4
+models, ranked by three AI judges. Section 5 still applies: the engine has to pass the 20-song
+test again on the new model.
+
+The gate is unchanged. `SONG_ENGINE_V3_ROLLOUT=everyone` opens the engine to all users. Leave it
+unset until the 20-song test passes.
+
+---
+
 ## Sign-off
 
 - [x] Founder approves this plan — approved 2026-07-02 ("lets go")

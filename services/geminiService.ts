@@ -1,5 +1,6 @@
 import { SongInputs, SocialPack, UserProfile } from "../types";
-import { sanitizeEmail, sanitizeUnknown } from "../lib/sanitizeInput";
+import { LONG_TEXT, sanitizeEmail, sanitizeUnknown } from "../lib/sanitizeInput";
+import { rememberSong, withRecentSongs } from "./recentSongs";
 import { authorizedFetch } from "./authService";
 
 type AIAction =
@@ -41,7 +42,7 @@ async function callAI<T>(action: AIAction, email: string, payload: Record<string
   };
 
   const safeEmail = sanitizeEmail(email || "");
-  const safePayload = sanitizeUnknown(payload || {});
+  const safePayload = sanitizeUnknown(payload || {}, LONG_TEXT);
   // Client-side safety timeout. The server pipeline budgets ~70s and hard-caps at 300s,
   // so 120s covers any valid generation while preventing an indefinite "GENERATING" hang
   // if the connection stalls. On timeout we throw before any credit is charged.
@@ -111,7 +112,7 @@ export async function suggestTitles(
   const result = await callAI<{ titles: string[]; room?: { name: string; note: string } }>(
     "suggestTitles",
     email,
-    { inputs }
+    { inputs: withRecentSongs(inputs) }
   );
   return { titles: Array.isArray(result?.titles) ? result.titles : [], room: result?.room };
 }
@@ -192,6 +193,7 @@ async function* streamSongEvents(
   if (!contentType.includes("text/event-stream")) {
     // Older server build ignored the stream flag and returned plain JSON.
     const json = await resp.json();
+    rememberSong(json?.text || "", json?.meta?.melody);
     yield json?.text || "";
     return;
   }
@@ -219,6 +221,7 @@ async function* streamSongEvents(
         draft += obj.t || "";
         yield draft;
       } else if (obj.type === "done") {
+        rememberSong(obj.text || draft, obj.meta?.melody);
         yield obj.text || draft;
         finished = true;
       } else if (obj.type === "error") {
@@ -237,7 +240,8 @@ export async function* generateSong(
   userProfile?: UserProfile | null
 ): AsyncGenerator<string> {
   const safeEmail = sanitizeEmail(email || "");
-  const safeInputs = sanitizeUnknown(inputs || {});
+  const freshInputs = withRecentSongs(inputs || {});
+  const safeInputs = sanitizeUnknown(freshInputs, LONG_TEXT);
   const safeProfile = sanitizeUnknown(userProfile || {});
   const storedKey =
     typeof window !== "undefined" ? (window.localStorage.getItem(GEMINI_KEY_STORAGE) || "") : "";
@@ -263,7 +267,7 @@ export async function* generateSong(
     // Stream never got going (older deploy, proxy buffering, network) — classic path.
   }
 
-  const pending = callAI<{ text: string }>("generateSong", email, { inputs, userProfile, generationKey });
+  const pending = callAI<{ text: string; meta?: { melody?: string } }>("generateSong", email, { inputs: freshInputs, userProfile, generationKey });
   const statusMessages = [
     "Rudy is listening...",
     "Drafting lyrics and structure...",
@@ -287,6 +291,7 @@ export async function* generateSong(
   }
 
   const result = await pending;
+  rememberSong(result.text || "", result.meta?.melody);
   yield* singleYield(result.text || "");
 }
 
@@ -306,6 +311,18 @@ export async function* editSong(
     generationKey: newGenerationKey(),
   });
   yield* singleYield(result.text || "");
+}
+
+/** Same lyrics, new music: a new sound prompt and delivery, with every sung word untouched. */
+export async function newMusic(originalSong: string, feel: string, email: string, inputs?: SongInputs): Promise<string> {
+  const result = await callAI<{ text: string; meta?: { melody?: string } }>("editSong", email, {
+    mode: "music",
+    originalSong,
+    feel,
+    inputs: withRecentSongs(inputs || {}),
+  });
+  rememberSong(result.text || "", result.meta?.melody);
+  return result.text || "";
 }
 
 export async function* structureImportedSong(

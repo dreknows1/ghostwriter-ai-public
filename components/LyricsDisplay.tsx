@@ -3,7 +3,7 @@
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { CopyIcon, CheckIcon, ImageIcon, TranslateIcon, LoadingSpinner, MagicWandIcon, DownloadIcon } from './icons';
 import { SocialPack, SongInputs } from '../types';
-import { editSong } from '../services/geminiService';
+import { editSong, newMusic } from '../services/geminiService';
 import MetaTagLibrary from './MetaTagLibrary';
 import { toast, promptDialog } from './Feedback';
 import { hasEnoughCredits, COSTS } from '../services/creditService';
@@ -26,6 +26,13 @@ interface LyricsDisplayProps {
   email: string;
   currentInputs?: SongInputs;
 }
+
+const NEW_MUSIC_FEELS = [
+  { label: 'Surprise me', feel: '' },
+  { label: 'Slower, closer', feel: 'slower, quieter and closer to the listener' },
+  { label: 'Bigger, faster', feel: 'faster, bigger and more energetic' },
+  { label: 'Stripped back', feel: 'stripped back to very few instruments' },
+];
 
 const LyricsDisplay: React.FC<LyricsDisplayProps> = ({ 
     song, 
@@ -68,6 +75,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [quickEditInput, setQuickEditInput] = useState('');
   const [isQuickEditing, setIsQuickEditing] = useState(false);
+  const [isMakingMusic, setIsMakingMusic] = useState(false);
   const [isGeneratingArt, setIsGeneratingArt] = useState(false);
   const [artAspect, setArtAspect] = useState<"9:16" | "1:1" | "16:9">("9:16");
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -184,6 +192,26 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
     } catch (e) { console.error(e); } finally { setIsQuickEditing(false); }
   };
 
+  // The server charges for this itself, so there is no separate charge from here.
+  const handleNewMusic = async (feel: string) => {
+    if (isMakingMusic) return;
+    const canAfford = await hasEnoughCredits(email, COSTS.EDIT_SONG);
+    if (!canAfford) { toast('Insufficient credits for new music.', 'error'); return; }
+    setIsMakingMusic(true);
+    try {
+      const res = await newMusic(currentFullSong, feel, email, currentInputs);
+      if (res) {
+        addToHistory(res);
+        toast('New musical direction ready. Your lyrics are unchanged.', 'success');
+      }
+      if (refreshCredits) await refreshCredits();
+    } catch (e: any) {
+      toast(`New music failed: ${e?.message || 'please try again.'}`, 'error');
+    } finally {
+      setIsMakingMusic(false);
+    }
+  };
+
   const handleGenerateArtwork = async () => {
     const canAfford = await hasEnoughCredits(email, COSTS.GENERATE_ART);
     if (!canAfford) { toast('Insufficient credits for artwork.', 'error'); return; }
@@ -262,6 +290,15 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
                       </button>
                    </div>
                    <textarea value={parsed.prompt} onChange={(e) => addToHistory(`Title: ${parsed.title}\n\n### SUNO Prompt\n${e.target.value}\n\n### Lyrics\n${parsed.lyrics}`)} className="w-full bg-[#161030] border border-slate-800/60 rounded-3xl p-6 text-sm font-mono text-white/70 focus:border-[#f97316] outline-none resize-none transition-all" rows={4} />
+                   <details className="mt-4 text-sm text-slate-300">
+                     <summary className="cursor-pointer font-bold text-slate-200 hover:text-white">How to use this in Suno</summary>
+                     <ol className="list-decimal pl-5 mt-3 space-y-2 text-slate-400">
+                       <li>In Suno, choose Custom so you can enter lyrics and style separately.</li>
+                       <li>Paste your lyrics, tags included, into the lyrics box. Paste the text above into the style box.</li>
+                       <li>On Suno v6, set the Variety slider to 0. Above 0, Suno can change the style text you pasted.</li>
+                       <li>Make two or three versions and keep the best melody. If they all sound alike, use "Same lyrics, new music" here.</li>
+                     </ol>
+                   </details>
                 </div>
 
                 <div className="relative flex-grow cursor-text overflow-hidden">
@@ -316,6 +353,34 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
                   <button onClick={handleQuickEdit} disabled={isQuickEditing} className="w-full bg-cyan-600 hover:bg-cyan-500 py-5 md:py-6 rounded-[1.5rem] text-xs md:text-sm font-black uppercase tracking-[0.12em] md:tracking-[0.3em] text-white shadow-lg shadow-cyan-900/40 transition-all flex justify-center min-h-[64px] items-center group-hover:scale-[1.02]">
                       {isQuickEditing ? <LoadingSpinner /> : `Master Revision (${COSTS.EDIT_SONG} Credits)`}
                   </button>
+              </div>
+
+              <div className="bg-[#161030] border border-slate-800 p-6 rounded-[2rem] shadow-xl">
+                  <h3 className="text-white text-sm font-black uppercase tracking-widest mb-2">Same lyrics, new music</h3>
+                  <p className="text-sm text-slate-400 mb-4">
+                    Changes the melody, sound and delivery. Your words stay exactly as they are. {COSTS.EDIT_SONG} credit.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {NEW_MUSIC_FEELS.map(({ label, feel }) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => handleNewMusic(feel)}
+                        disabled={isMakingMusic || isQuickEditing}
+                        className="py-3 px-2 rounded-xl text-sm font-bold border border-slate-700 bg-slate-900/40 text-slate-200 hover:border-cyan-400 hover:text-cyan-200 transition-all disabled:opacity-50"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-4 min-h-[24px] flex items-center gap-3 text-sm text-slate-400" aria-live="polite">
+                    {isMakingMusic && <span className="flex items-center gap-2"><LoadingSpinner /> Finding a new direction…</span>}
+                    {!isMakingMusic && historyIndex > 0 && (
+                      <button type="button" onClick={() => setHistoryIndex(historyIndex - 1)} className="underline hover:text-white">
+                        Undo last change
+                      </button>
+                    )}
+                  </div>
               </div>
 
               <MetaTagLibrary

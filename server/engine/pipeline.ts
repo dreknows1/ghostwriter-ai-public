@@ -1,20 +1,31 @@
 // The curriculum engine (Phase 1 — R&B). SONGWRITING_ENGINE_PLAN.md §2 is the spec:
 // story arrives whole → structured brief → room landing → hook candidates →
-// section jobs → parallel drafts → code checks → selection, never revision.
+// melody plan → section jobs → one draft → line editor → code checks.
+// The line editor (editor.ts) may only swap single generic lines, and only when code
+// agrees the swap fits the tune and the story. It never rewrites the song.
 // Fail-loud: if every draft fails checks after one retry, the user gets an honest
 // "let's try again" — never a least-bad song.
 
 import type { Brief, CompiledCurriculum, DraftReport, GenrePack, Landing, MusicalSpec, RoomCard } from "./types";
 import { landRoom, describeLanding } from "./landing";
 import { runChecks } from "./checks";
+import { parseFirstJson } from "./json";
+import { bannedPhrasesIn, fold, foldedWords, GENERIC_HOOK_WORDS, isStockImageWord, stockIdeasIn, storyMatchesLyricLanguage, storyNames } from "./cliche";
+import { addMelodyToSound, melodyForWriter, planMelody, type MelodyPlan } from "./melody";
+import { dropWorkingNotes, editGenericLines } from "./editor";
+import { SONG_MODEL } from "../models";
 
-export const ENGINE_VERSION = "v3.2-multigenre";
+export { parseFirstJson };
+
+export const ENGINE_VERSION = "v3.3-story-melody";
 // Pinned per plan §5 (drift protection). Changing this requires re-running the
-// frozen regression batch and re-gating with the founder.
-export const ENGINE_MODEL = "gpt-4.1";
+// frozen regression batch and re-gating with the founder. Moved off GPT-4.1 (shut down
+// 14 January 2027) on 2026-12-24; server/models.ts has the reason, settings and safety net.
+export const ENGINE_MODEL = SONG_MODEL;
 
-/** kind "plan" = low-temperature JSON planning; kind "write" = the creative draft chain. */
-export type EngineGenerate = (prompt: string, kind: "plan" | "write") => Promise<string>;
+/** "plan" = low-temperature JSON planning; "write" = the creative draft chain;
+ * "edit" = single-line swaps, returned as JSON. */
+export type EngineGenerate = (prompt: string, kind: "plan" | "write" | "edit") => Promise<string>;
 export type EngineStage = (label: string) => void;
 
 export type EngineInputs = {
@@ -32,6 +43,12 @@ export type EngineInputs = {
   instrumentation?: string;
   /** lyric language (English default). Tags stay English; sung parens follow the language. */
   language?: string;
+  /** melody-plan seed; a fresh one is made for every song when it is missing */
+  seed?: string;
+  /** melody signatures of this writer's recent songs, so the next one moves differently */
+  recentMelodies?: string[];
+  /** titles this writer already has, so hooks are not repeated */
+  recentTitles?: string[];
 };
 
 export type EngineResult = {
@@ -45,6 +62,10 @@ export type EngineResult = {
     brief: Brief;
     draftsTried: number;
     winnerWarnings: number;
+    /** remembered by the app and sent back as recentMelodies */
+    melody: string;
+    /** how many generic lines the editor replaced */
+    linesSwapped: number;
   };
 };
 
@@ -82,38 +103,11 @@ export function resolveGenre(curriculum: CompiledCurriculum, genre: string): Gen
   return null;
 }
 
-function voiceLine(vocals?: string): string {
+export function voiceLine(vocals?: string): string {
   const v = String(vocals || "Female Solo");
-  if (/duet|group/i.test(v)) return "duet vocals";
+  if (/duet|duo|group/i.test(v)) return "duet vocals";
   if (/male/i.test(v) && !/female/i.test(v)) return "male vocal";
   return "female vocal";
-}
-
-/** Tolerant JSON extraction: parse the first balanced JSON object/array in the text. */
-export function parseFirstJson(text: string): any {
-  const start = text.search(/[{[]/);
-  if (start === -1) throw new Error("no JSON found");
-  const open = text[start];
-  const close = open === "{" ? "}" : "]";
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') inString = true;
-    else if (ch === open) depth++;
-    else if (ch === close) {
-      depth--;
-      if (depth === 0) return JSON.parse(text.slice(start, i + 1));
-    }
-  }
-  throw new Error("unbalanced JSON");
 }
 
 async function planJson(generate: EngineGenerate, prompt: string): Promise<any> {
@@ -128,28 +122,41 @@ const STOPWORDS = new Set(
   "the a an and or but so of to in on at for with from by is are was were be been am i you he she it we they me him her them my your his its our their this that these those as if then than when where what who how not no yes do does did done have has had will would could should can just really very about into over under again there here all any some one two also".split(" ")
 );
 
-/** Distinctive words from the user's story — the currency of story-fit scoring. */
+/** Distinctive words from the user's story — the currency of story-fit scoring.
+ * Names count whatever their length: "Rosa" says more than any long word. */
 export function storyTokens(story: string): string[] {
-  const seen = new Set<string>();
-  for (const raw of String(story).toLowerCase().split(/[^a-z']+/)) {
-    const w = raw.replace(/'/g, "");
+  const seen = new Set<string>(storyNames(story).map(fold));
+  for (const w of foldedWords(story)) {
     if (w.length > 4 && !STOPWORDS.has(w)) seen.add(w);
   }
   return [...seen];
 }
 
-const OPEN_VOWEL_END = /[aeiou]y?$|[aeiou]h?$|ow$|ay$|igh$/i;
+/** Words that make a hook a statement rather than a pile of nouns. */
+const SPEAKING_WORDS = new Set(
+  ("i im ive ill you youre youll your he she they we me my us dont didnt cant wont never not aint still " +
+    "yo tu me te no nunca je tu moi te ne pas eu voce nao").split(" ")
+);
 
-/** Code-scored hook selection (plan Step 2): length, story fit, singable ending. */
+/** A sung-out final vowel; a silent final e ("love") does not count. */
+const OPEN_VOWEL_END = /(?:[aiou]|[aeiou]y|[aeiou]e|ee|oh|ah|ow|igh)$/;
+
+/** Code-scored hook selection (plan Step 2): the story's own details first, then
+ * singable length. Generic love-song words and stock ideas lose points, so a hook only
+ * this person could sing beats a familiar phrase with one keyword dropped in. */
 export function scoreHook(hook: string, tokens: string[]): number {
-  const words = hook.trim().split(/\s+/).filter(Boolean);
+  const words = foldedWords(hook);
   let score = 0;
   if (words.length >= 2 && words.length <= 6) score += 2;
-  if (words.length === 7) score += 1;
-  const lower = hook.toLowerCase();
-  if (tokens.some((t) => lower.includes(t.slice(0, 5)))) score += 2;
-  const last = words[words.length - 1] || "";
-  if (OPEN_VOWEL_END.test(last)) score += 1;
+  else if (words.length <= 8 && words.length > 6) score += 1;
+  const stems = new Set(tokens.map((t) => t.slice(0, 5)));
+  const fromStory = new Set(words.filter((w) => w.length > 2 && stems.has(w.slice(0, 5))));
+  score += Math.min(3, fromStory.size) * 2;
+  const generic = words.filter((w) => GENERIC_HOOK_WORDS.has(w) && !fromStory.has(w)).length;
+  score -= generic;
+  if (words.some((w) => SPEAKING_WORDS.has(w))) score += 1.5;
+  if (stockIdeasIn(hook).length) score -= 3;
+  if (OPEN_VOWEL_END.test(words[words.length - 1] || "")) score += 0.5;
   if (/["“”:;]/.test(hook)) score -= 1;
   return score;
 }
@@ -163,13 +170,24 @@ const IMAGE_MODIFIERS = new Set(
     "one two every long short sweet gentle quiet loud deep high low new young lost sweetest").split(" ")
 );
 
+const imageWords = (image: string) => foldedWords(image).filter((w) => w.length > 2 && !IMAGE_MODIFIERS.has(w));
+
 /** The concrete-image law (BRAIN Layer 2): a central image must name at least one real
- * thing — a word that is neither an abstraction nor a mere modifier. "orange enamel pot"
- * passes (pot); "fading sunlight" / "the long goodbye" / "colors" do not. */
-export function isConcreteImage(image: string, abstractionWords: string[]): boolean {
-  const abstract = new Set(abstractionWords.map((w) => w.toLowerCase()));
-  const words = String(image).toLowerCase().split(/[^a-z]+/).filter(Boolean);
-  return words.some((w) => !abstract.has(w) && !IMAGE_MODIFIERS.has(w) && w.length > 2);
+ * thing — a word that is not an abstraction, a mere modifier, or an image every
+ * generated song reaches for. "orange enamel pot" passes (pot); "fading sunlight",
+ * "guiding lighthouse" and "broken heart strings" do not. A stock image is fine when it
+ * is really in the user's story. */
+export function isConcreteImage(image: string, abstractionWords: string[], story = ""): boolean {
+  const abstract = new Set(abstractionWords.map(fold));
+  const own = new Set(foldedWords(story));
+  return imageWords(image).some((w) => !abstract.has(w) && (!isStockImageWord(w) || own.has(w)));
+}
+
+/** Does the image come from the story? True when there is nothing to compare against. */
+export function imageIsFromStory(image: string, story: string, language?: string): boolean {
+  if (storyTokens(story).length < 2 || !storyMatchesLyricLanguage(story, language)) return true;
+  const stems = new Set(foldedWords(story).filter((w) => w.length > 2).map((w) => w.slice(0, 5)));
+  return imageWords(image).some((w) => stems.has(w.slice(0, 5)));
 }
 
 function picksBlock(inputs: EngineInputs): string {
@@ -203,7 +221,7 @@ Return JSON with exactly these string fields:
   "purpose": "what this song is FOR (dance, testify, feel seen, flirt, grieve...)",
   "pov": "who is speaking, to whom, and why now",
   "turn": "what changes inside this song — where it starts, where it turns, where it lands",
-  "centralImage": "ONE real object or place you could photograph — a thing with edges, named in 2-5 plain words. GOOD: a chipped coffee mug, the back porch steps, his old army jacket, a bus transfer ticket, the kitchen radio. BAD (rejected): sunlight, colors, the distance, a long goodbye, our love, the space between us — those are moods, not things. From the story when there is one; universal-but-real for the theme when there isn't (an object anyone could own — never a fake personal detail).",
+  "centralImage": "ONE real object or place you could photograph, named in 2-5 plain words. ${story ? "Take it straight from the story, in the story's own words: the thing someone held, wore, cooked, drove, fixed or kept. Choose the oddest true detail over the prettiest one." : "Something ordinary anyone could own, with a use and a wear mark — never a fake personal detail."} REJECTED: weather, light, colors, distance, memories, promises, lighthouses, angels, wings, stars — those are moods or stock pictures, not this person's things.",
   "spec": {
     "tempo": "a BPM range for THIS song, inside the room's range",
     "groove": "straight / swung / half-time — the feel for THIS song",
@@ -241,28 +259,41 @@ function validateBrief(raw: any, card: RoomCard, landing: Landing): Brief {
 
 function hooksPrompt(story: string, brief: Brief, card: RoomCard, inputs: EngineInputs): string {
   const source = story
-    ? `built from THIS story's actual details — never a generic phrase that could belong to anyone's song`
+    ? `built from something that happens, is said, or is named in THIS story — a stranger should not be able to guess the song it belongs to`
     : `built from the core emotion and the user's choices — concrete and singable, but NEVER inventing fake personal details`;
-  const storyBlock = story ? `\nTHE STORY:\n${story}` : "";
+  const storyBlock = story ? `THE STORY:\n${story}\n\n` : "";
+  const used = cleanList(inputs.recentTitles);
   return `You are naming a song, the way real writers sing twenty and keep one. Return ONLY a JSON array of 12 strings.
 
-Each string is a hook/title candidate: short (2-6 words), rhythmic, emotionally loaded, ${source}. In this room (${card.name}), a hook that means two things at once beats a sincere flat one — but it must land naturally, never announced.
+${storyBlock}Each string is a hook/title candidate: short (2-6 words), rhythmic, emotionally loaded, ${source}. In this room (${card.name}), a hook that means two things at once beats a sincere flat one — but it must land naturally, never announced.
+
+Make the twelve genuinely different: some are things a person would say out loud, some an instruction, some a name or a place, some an action, some an ordinary phrase flipped. Do not drop a story word into a familiar love-song phrase. Avoid the words love, heart, forever, dream, soul, night and light.${used.length ? `\nThis writer already has these titles, so stay away from them and their patterns: ${used.join("; ")}.` : ""}
 
 Core emotion: ${brief.coreEmotion}
 The turn: ${brief.turn}
-${picksBlock(inputs)}${storyBlock}`;
+${picksBlock(inputs)}`;
 }
 
-function sectionsPrompt(brief: Brief, hook: string, card: RoomCard): string {
+/** Short list of short strings from the client; anything else is dropped. */
+function cleanList(list: unknown, max = 8): string[] {
+  return (Array.isArray(list) ? list : [])
+    .map((x) => String(x || "").replace(/[\r\n]+/g, " ").trim().slice(0, 80))
+    .filter(Boolean)
+    .slice(0, max);
+}
+
+function sectionsPrompt(brief: Brief, hook: string, card: RoomCard, melody: MelodyPlan, rap: boolean): string {
   return `Plan the sections for one song. No lyrics. Return ONLY a JSON array of 4-8 objects like {"tag":"[Verse]","job":"..."}.
 
-Allowed tags: [Intro] [Verse] [Pre-Chorus] [Chorus] [Post-Chorus] [Hook] [Refrain] [Bridge] [Interlude] [Breakdown] [Build Up] [Drop] [Outro] (repeat [Verse]/[Chorus] as needed). A spoken or ad-lib [Intro] is legal; a cold open that starts on the [Chorus]/[Hook] with no intro is legal.
-Every job is one sentence saying what THAT section must do for THIS song (what verse 1 establishes, what the bridge reveals). The chorus/hook builds around "${hook}".
-THE VERSE CARRIES THE STORY — it is the substance. Plan the verses to be as long as the chorus or longer (about 6–8 lines each), each verse advancing the story with new, specific detail. A song whose verses are shorter than its chorus has no room for meaning — do NOT plan thin 4-line verses under a big repeating hook.
-CHOOSE THIS SONG'S OPENING — do NOT default to a soft intimate intro every time. Fit the opening to THIS room and story and vary it: a cold open straight on the hook/chorus; a spoken or ad-lib intro; a hard drop into verse 1 with no setup; one a-cappella line; a slow atmospheric build; or an intimate first verse. Genres that tend to lead with talking or with the chorus SHOULD. Name the opening move in the first section's job.
-SHAPE THE ARC FROM THE ROOM, NOT ONE TEMPLATE. Not every song needs a pre-chorus, a bridge in the same spot, or a giant final chorus — some ride one groove, some peak early, some end cold on a line. Let this room's conventions and dynamics decide where the energy sits. Each section's job names its DYNAMIC (where it sits on the rise-and-fall) AND how it CONTRASTS the section before it: a chorus is a different rhythmic and melodic idea than the verse (different cadence, line length, stress placement, melodic shape) — never the verse louder; a pre-chorus shifts the cadence to signal the lift; a bridge breaks the established pattern.
-Room conventions: ${card.name} — ${card.oneLine}
-How this room writes (plan the sections to honor these — if the room vamps, PLAN the vamp; if it opens cold or on the hook, open that way):
+Allowed tags: [Intro] [Verse] [Pre-Chorus] [Chorus] [Post-Chorus] [Hook] [Refrain] [Bridge] [Interlude] [Breakdown] [Build Up] [Drop] [Outro] (repeat [Verse]/[Chorus] as needed).
+Every job is one sentence saying what THAT section must do for THIS song (what verse 1 establishes, what the bridge reveals), and how its rhythm and energy differ from the section before it. The chorus/hook builds around "${hook}".
+The verses carry the story: as long as the chorus or longer (about 6-8 lines each), each adding something new and specific.
+
+THIS SONG'S MELODY PLAN (follow it, unless a room rule below plainly forbids part of it — then take the nearest thing the room allows):
+${melodyForWriter(melody, { rap })}
+
+The room: ${card.name} — ${card.oneLine}
+How this room writes (these rules win; if the room vamps, PLAN the vamp; not every song needs a pre-chorus, a bridge or a giant last chorus):
 ${card.writingDials.map((d) => `- ${d}`).join("\n")}
 Bars: ${brief.spec.barsPerSection}. The song's turn: ${brief.turn}. The central image: ${brief.centralImage}`;
 }
@@ -298,8 +329,10 @@ function writerPrompt(args: {
   hookLocked: boolean;
   instrumentation?: string;
   language?: string;
+  melody: MelodyPlan;
+  rap: boolean;
 }): string {
-  const { core, pack, card, brief, hook, sections, story, vocals, variant, guidance, bannedPhrases, hookLocked, instrumentation, language } = args;
+  const { core, pack, card, brief, hook, sections, story, vocals, variant, guidance, bannedPhrases, hookLocked, instrumentation, language, melody, rap } = args;
   const lang = String(language || "English").trim();
   const languageLine = /^english$/i.test(lang)
     ? ""
@@ -310,12 +343,30 @@ function writerPrompt(args: {
       ? "Approach: get the chorus singing first in your head, then build every verse toward it. Output in normal top-to-bottom order."
       : "Approach: write the song straight through, top to bottom, one voice, one sitting.";
   const banList = bannedPhrases.slice(0, 40).join("; ");
-  return `You are writing one real song for one specific person. Their story is the only source of truth — use their real details; never invent replacements for them.
+  return `You are writing one real song for one specific person.
+
+${story ? `=== THE STORY (their own words, and the only source of facts) ===\n${story}\n\nBefore writing, find the five details only this person could have given you. Spread them across the song: names, places, what was said, what someone did with their hands. Never invent replacements for them.` : `=== NO STORY WAS GIVEN ===\nWrite from the brief alone. Keep it universal but concrete. NEVER invent fake personal details — no invented names, streets, dates, or events pretending to be the user's.`}
 
 === THE ONE RULE ABOVE ALL ===
-Every line must be one a stranger could NOT have written about their own love. If a line would fit any love song ever made, it has failed — cut it and write the specific true thing instead. The test for the whole song: could two different people with different stories both receive it? If yes, you failed.
-BANNED — these are the machine's default phrases; using even one fails the song: ${banList}.
-No greeting-card abstractions (no "beat of my heart", "words I never spoke", "let the world slip away", "you complete me"). Concrete nouns over feeling-words. A real thing the listener can touch beats any adjective.
+If a stranger could have sung a line about their own life, it has failed: say the specific true thing instead. Concrete nouns over feeling-words. This covers the worn-out IDEAS however you reword them: time slipping away, storms and lighthouses, broken hearts, angels watching, tears like rain, guiding lights, learning to fly, fading memories, whispers and echoes, holding on forever.
+BANNED phrases — even one fails the song: ${banList}.
+
+=== THIS SONG ===
+Core emotion: ${brief.coreEmotion}
+Purpose: ${brief.purpose}
+Point of view: ${brief.pov}
+The turn: ${brief.turn}
+Musical spec: tempo ${brief.spec.tempo}; groove ${brief.spec.groove}; ${brief.spec.barsPerSection}; word density ${brief.spec.wordDensity}.
+The central image: ${brief.centralImage} — the song returns to it and it means more each time.
+${hookLocked
+  ? `The hook (and title) is FIXED: ${hook}. Use it exactly as the Title and lead the chorus with it, word-for-word.`
+  : `Suggested hook: ${hook} — keep it, or sharpen it into a stronger, more specific hook straight from the story. Whatever you choose becomes BOTH the Title AND the line that leads the chorus, word-for-word. Title and chorus must use the SAME hook.`}
+Section plan:
+${sectionLines}
+
+=== THIS SONG'S MELODY (write words that force this tune; the room's rules win where they disagree) ===
+${melodyForWriter(melody, { rap })}
+Verse and chorus are two different rhythmic ideas: different line length, different stresses, different shape.
 
 === THE CRAFT (applies to every song) ===
 ${core}
@@ -330,46 +381,24 @@ How the writing changes in this room:
 ${card.writingDials.map((d) => `- ${d}`).join("\n")}
 What makes it a parody (avoid every one of these): ${card.parodyTraps}
 
-=== THIS SONG'S BRIEF ===
-Core emotion: ${brief.coreEmotion}
-Purpose: ${brief.purpose}
-Point of view: ${brief.pov}
-The turn: ${brief.turn}
-Musical spec: tempo ${brief.spec.tempo}; groove ${brief.spec.groove}; ${brief.spec.barsPerSection}; word density ${brief.spec.wordDensity}.
-The central image: ${brief.centralImage} — the song returns to it; the feelings live in and around this real thing, never floating free. If the room welcomes a second meaning, this image carries it.
-${hookLocked
-  ? `The hook (and title) is FIXED: ${hook}. Use it exactly as the Title and lead the chorus with it, word-for-word.`
-  : `Suggested hook: ${hook} — keep it, or sharpen it into a stronger, more specific hook straight from the story. Whatever you choose becomes BOTH the Title AND the line that leads the chorus, word-for-word. Title and chorus must use the SAME hook.`}
-Section plan:
-${sectionLines}
-
-=== THE PERFORMANCE (write it like a live record, richly directed) ===
+=== THE PERFORMANCE ===
 ${card.performance.prose}
-This room's delivery colors: ${card.performance.deliveryTags.map((t) => t.replace(/[[\]]/g, "").toLowerCase()).join(", ")}.
 Include AT LEAST ${card.performance.minAdlibs} adlib/backing lines across the song (density: ${card.performance.adlibDensity}).
-Direct the performance INTO the song — this is what turns a lyric sheet into a record:
-- Give each section a DESCRIPTIVE header on its own line that names the section AND how it's performed — who sings, the arrangement, the dynamics. e.g. [Verse 1 — singing, lead only, choir hums softly], [Chorus 1 — full harmonies, crowd claps light], [Bridge — band pulls back, spotlight on the lead]. Rich detail is GOOD; it guides the render. (A short folded form like [Chorus: belted] is also fine.)
-- You may open with a production/setting header ([Live Performance — small theater], [Production: slow-burn R&B, ~80 BPM, live piano, hip-hop drums, ambient pads]) and close with a stage direction ([final chord rings, choir fades]).
-- Parentheses are HEARD and do double duty: (1) sung backing/adlibs, labeled — (Choir: "the words they sing"), (Ad-lib: "I'm sorry"), (background: "oohs") — put the actual short sung words in quotes after the label; and (2) short scene directions — (crowd cheers), (piano breathes). Use them freely where a singer answers or the room reacts.
-- Build the WHOLE-SONG ARC from THIS room, not a fixed shape: let the room set the opening (cold on the hook, a spoken/ad-lib intro, a hard drop-in, or an intimate build — follow the section plan's opening) and where the energy peaks. It rises and falls across the song, never flat — but not every song bridges in the same place or ends on a giant final chorus; some peak early, some end cold on a line.
-- CONTRAST the sections in more than volume: verse and chorus are different rhythmic and melodic IDEAS. The chorus changes the cadence, the syllables per line, where the stresses land against the beat, and the melodic contour — it is NEVER the verse sung louder. A pre-chorus shifts the rhythm to telegraph the lift; a bridge breaks the pattern with a new cadence and a new angle. Give the verses their own flow and the hook its own.
-- Density follows the arc — lighter where the room breathes, fuller where it peaks. Match this room's character above.
-- Your final hook (the Title) leads the chorus (or [Hook]) and appears word-for-word.
-
-${story ? `=== THE STORY (the user's own words) ===\n${story}` : `=== NO STORY WAS GIVEN ===\nWrite from the brief alone. Keep it universal but concrete. NEVER invent fake personal details — no invented names, streets, dates, or events pretending to be the user's.`}
+- Give each section a header on its own line that names the section AND how it is performed: who sings, what plays, how loud. Vary them. Do not open on "soft" or "intimate" unless the melody plan opens quietly.
+- Parentheses are HEARD: sung answers and backing lines, or a short scene sound. Use them where a singer would answer or the room would react.
+- Energy rises and falls the way this room does, never one fixed shape.
 
 ${approach}${guidance ? `\n\nOne more thing from the last attempt: ${guidance}` : ""}
 
 Vocal: ${voiceLine(vocals)}.${languageLine}
 
-=== ACCENT & DIALECT (applies to every genre — overrides any "plain English", "standard English", or "never an accent" note above) ===
-This genre and its home region have a NATIVE singing accent, and this song must have it — there is no such thing as an accent-free voice, and a default American or "neutral" accent is the wrong choice and the flattest failure. In the SUNO Prompt, name the lead vocal's native accent: the accent of the people this genre comes from (for example — a Jamaican voice for reggae, a Nigerian or Ghanaian voice for Afrobeats, a Dominican voice for bachata, a Puerto Rican voice for reggaetón, a Mexican voice for mariachi and regional Mexicano, a Lisbon-Portuguese voice for fado, an Algerian-inflected voice for raï, an Antillean-Creole voice for zouk, a Southern voice for country and blues). If the notes above say "plain English", "standard English", or "never an accent", that meant ONE narrow thing — do not fake an accent by misspelling words — and it is overridden here for the sung accent: the accent lives in the VOICE (a production direction), never in re-spelled lyrics.
-The written words use the tradition's own natural idiom and cadence, not American defaults ("y'all", "gonna ride out", US slang the genre would not use). The writer still NEVER invents phonetic dialect / patois / pidgin spellings in the lyric; only the user's own dialect, if they wrote it, appears in the written words.
+=== ACCENT & DIALECT (overrides any "plain English" or "never an accent" note above) ===
+In the SUNO Prompt, name the lead vocal's native accent: the accent of the people and region this genre comes from, never a default American or "neutral" one. The accent lives in the VOICE only. Never re-spell words to fake it, and never invent dialect, patois or pidgin in the lyric; only the user's own dialect, if they wrote it, may appear. Use the tradition's own natural idiom, not American slang the genre would not use.
 
 Return exactly this format:
 Title: ${hookLocked ? hook : "<your final hook>"}
 ### SUNO Prompt
-One 40-70 word production prompt for this exact song. Ground it in this room's sound (never name real artists — describe the sound instead)${instrumentation ? `, and FEATURE the writer's chosen instruments: ${instrumentation}` : ""}: ${card.rendering}
+One 40-60 word production prompt for this exact song: tempo, groove, instruments, vocal, and how the melody moves. Ground it in this room's sound (never name real artists — describe the sound instead)${instrumentation ? `, and FEATURE the writer's chosen instruments: ${instrumentation}` : ""}: ${card.rendering}
 ### Lyrics
 The song, with section tags in brackets.
 
@@ -426,6 +455,9 @@ const GUIDANCE: Record<string, string> = {
   format: "keep the exact Title / SUNO Prompt / Lyrics format with bracketed section tags",
   "leaked-labels": "the lyrics must contain only the song itself — no notes, no labels, no planning talk",
   "banned-phrases": "some lines were stock phrases that belong to no one's story — say the specific true thing instead",
+  "stock-ideas": "several lines used worn-out song ideas (storms, angels, tears like rain, time slipping away, broken hearts) — replace each with something that really happened in the story",
+  "story-names": "sing at least one of the names or places from the story",
+  "section-contrast": "verse and chorus lines were the same length — make the chorus lines clearly shorter or longer than the verse lines, as the melody plan says",
   "central-image": "keep coming back to the one real thing at the center of this song — put it in the listener's hands",
   "artist-names-in-suno": "describe the sound in the production prompt without naming any real artist",
   "adlibs-present": "add the room's adlibs in parentheses where a singer would answer or echo — this song sounds bare without them",
@@ -438,9 +470,24 @@ const GUIDANCE: Record<string, string> = {
 
 function guidanceFor(reports: DraftReport[]): string {
   const failed = new Set<string>();
-  for (const r of reports) for (const c of r.checks) if (!c.ok && c.severity === "fail") failed.add(c.id);
+  for (const r of reports) for (const c of r.checks) if (!c.ok && (c.severity === "fail" || c.retry)) failed.add(c.id);
   const lines = [...failed].map((id) => GUIDANCE[id]).filter(Boolean);
   return lines.join("; ");
+}
+
+const RAP = /\b(rap|drill|afro-?trap)\b/; // a room's own name; "trap soul" is sung
+const RAP_PACKS = ["hiphop", "latintrap", "rapfr", "slam"];
+const SACRED = /\b(gospel|worship|praise|hymn\w*|spirituals?)\b/;
+const ONE_TUNE = /\b(aab|strophic)\b/;
+
+/** What kind of writing this room does, read from its own page. */
+export function roomTraits(pack: GenrePack, card: RoomCard): { rap: boolean; sacred: boolean; oneTune: boolean } {
+  const name = fold(`${pack.name} ${pack.id} ${card.name}`);
+  return {
+    rap: RAP.test(name) || RAP_PACKS.includes(pack.id),
+    sacred: SACRED.test(name),
+    oneTune: ["blues", "fado"].includes(pack.id) || ONE_TUNE.test(fold(card.writingDials.join(" "))),
+  };
 }
 
 type SongPlan = {
@@ -488,8 +535,12 @@ async function planSong(
   let imageFeedback = "";
   for (let attempt = 0; attempt < 3; attempt++) {
     brief = validateBrief(await planJson(generate, briefPrompt(story, card, inputs, imageFeedback)), card, landing);
-    if (isConcreteImage(brief.centralImage, curriculum.abstractionWords)) break;
-    imageFeedback = `Your last central image "${brief.centralImage}" was too abstract — it named a mood, not a thing. Give ONE real object or place you could photograph (a jacket, a kitchen table, a bus stop, a scar), never a weather/light/feeling word.`;
+    const concrete = isConcreteImage(brief.centralImage, curriculum.abstractionWords, story);
+    // The image should be the user's own. Two tries to find one, then a real thing is enough.
+    if (concrete && (attempt === 2 || imageIsFromStory(brief.centralImage, story, inputs.language))) break;
+    imageFeedback = concrete
+      ? `Your last central image "${brief.centralImage}" is not in the story. Choose a real object or place the story actually mentions, in the story's own words.`
+      : `Your last central image "${brief.centralImage}" was too abstract — it named a mood, not a thing. Give ONE real object or place you could photograph ${story ? "from the story" : "with a use and a wear mark"}, never a weather/light/feeling word or a stock picture (too abstract to hold).`;
     if (attempt === 2) {
       throw new EngineFailure(["could not anchor the song to a concrete image"]);
     }
@@ -504,10 +555,12 @@ async function planSong(
   const hooksRaw = await planJson(generate, hooksPrompt(story, brief, card, inputs));
   const hooks: string[] = (Array.isArray(hooksRaw) ? hooksRaw : [])
     .map((h: any) => String(h || "").trim())
-    .filter((h: string) => h.length > 0 && h.length < 60);
+    .filter((h: string) => h.length > 0 && h.length < 60 && !bannedPhrasesIn(h, curriculum.bannedPhrases, story).length);
   if (hooks.length < 5) throw new EngineFailure(["hook step returned too few candidates"]);
-  const tokens = storyTokens(`${story} ${inputs.theme || ""}`);
+  const tokens = storyTokens(story);
+  const taken = new Set(cleanList(inputs.recentTitles).map((t) => foldedWords(t).join(" ")));
   const rankedHooks = hooks
+    .filter((h) => !taken.has(foldedWords(h).join(" ")))
     .map((h, i) => ({ h, score: scoreHook(h, tokens), i }))
     .sort((a, b) => b.score - a.score || a.i - b.i)
     .map((x) => x.h);
@@ -536,53 +589,93 @@ export async function runEngine(
   const hookLocked = userTitle.length > 0;
   const hook = userTitle.slice(0, 80) || plan.rankedHooks[0];
 
-  stage("Planning sections...");
-  const sections = validateSections(await planJson(generate, sectionsPrompt(brief, hook, card)));
+  const traits = roomTraits(pack, card);
+  const melody = planMelody({
+    seed: String(inputs.seed || `${Date.now()}-${Math.random()}`),
+    wordDensity: brief.spec.wordDensity,
+    rap: traits.rap,
+    mood: `${brief.coreEmotion} ${brief.purpose} ${inputs.theme || ""}`,
+    palette: card.builder?.instruments,
+    instrumentsLocked: !!inputs.instrumentation,
+    recent: cleanList(inputs.recentMelodies),
+  });
 
-  // ONE user input produces ONE song (founder order 2026-07-02). The engine writes
-  // the song once, straight through; the checks GATE it, they never pick between
-  // versions. A failed check earns one more write with plain guidance — then fail-loud.
-  const writeOne = async (variant: "straight" | "hook-first", guidance?: string) => {
+  stage("Planning the melody and sections...");
+  const sections = validateSections(await planJson(generate, sectionsPrompt(brief, hook, card, melody, traits.rap)));
+
+  type Attempt = { draft: string; report: DraftReport; swapped: number };
+  const check = (draft: string) =>
+    runChecks(draft, {
+      story, card, spec: brief.spec, hook,
+      centralImage: brief.centralImage,
+      bannedPhrases: curriculum.bannedPhrases,
+      validTags: curriculum.validTags,
+      minAdlibs: card.performance.minAdlibs,
+      hookLocked,
+      language: inputs.language,
+      sacred: traits.sacred,
+      expectContrast: !traits.oneTune,
+    });
+  const failing = (r: DraftReport) => r.checks.filter((c) => !c.ok && c.severity === "fail").map((c) => c.id);
+  /** Warnings worth one more write. */
+  const soft = (r: DraftReport) => r.checks.filter((c) => !c.ok && c.severity === "warn" && c.retry).length;
+
+  // ONE user input produces ONE song (founder order 2026-07-02). The engine writes the
+  // song straight through; the checks GATE it. A failed check earns another write with
+  // plain guidance — then fail-loud.
+  const writeOne = async (variant: "straight" | "hook-first", guidance?: string): Promise<Attempt | null> => {
     const raw = await generate(
-      writerPrompt({ core: curriculum.core, pack, card, brief, hook, sections, story, vocals: inputs.vocals, variant, guidance, bannedPhrases: curriculum.bannedPhrases, hookLocked, instrumentation: inputs.instrumentation, language: inputs.language }),
+      writerPrompt({ core: curriculum.core, pack, card, brief, hook, sections, story, vocals: inputs.vocals, variant, guidance, bannedPhrases: curriculum.bannedPhrases, hookLocked, instrumentation: inputs.instrumentation, language: inputs.language, melody, rap: traits.rap }),
       "write"
     ).catch(() => "");
     if (!raw || raw.includes("GENERATION_DECLINED")) return null;
     // Auto-hooks: make the Title the song's actual chorus hook before checking.
-    const draft = hookLocked ? raw : adoptChorusHookAsTitle(raw);
-    return {
-      draft,
-      report: runChecks(draft, {
-        story, card, spec: brief.spec, hook,
-        centralImage: brief.centralImage,
-        bannedPhrases: curriculum.bannedPhrases,
-        validTags: curriculum.validTags,
-        minAdlibs: card.performance.minAdlibs,
-        hookLocked,
-      }),
-    };
+    const clean = dropWorkingNotes(raw);
+    const titled = hookLocked ? clean : adoptChorusHookAsTitle(clean);
+    const draft = addMelodyToSound(titled, melody, { rap: traits.rap });
+    return { draft, report: check(draft), swapped: 0 };
   };
 
-  // ONE song out — but give the write up to 3 internal attempts to clear the code checks,
-  // each with plain guidance from the last failure, before failing loud. (Heavy rooms like
-  // 90s R&B juggle the most constraints and occasionally need the extra pass.)
+  // The line editor only sees songs it can save: everything else already passes, or the
+  // only failures are generic lines, which are exactly what it replaces.
+  const EDITABLE = new Set(["stock-ideas", "banned-phrases"]);
+  const edit = async (attempt: Attempt): Promise<Attempt> => {
+    if (failing(attempt.report).some((id) => !EDITABLE.has(id))) return attempt;
+    stage("Replacing any line that could be about anyone...");
+    const { draft, swapped } = await editGenericLines(attempt.draft, {
+      story,
+      about: `${brief.coreEmotion}. ${brief.purpose}. ${inputs.theme || ""}`,
+      language: inputs.language,
+      bannedPhrases: curriculum.bannedPhrases,
+      sacred: traits.sacred,
+      generate: (prompt) => generate(prompt, "edit"),
+    });
+    if (!swapped.length) return attempt;
+    const report = check(draft);
+    const better = report.failCount <= attempt.report.failCount && soft(report) <= soft(attempt.report);
+    return better ? { draft, report, swapped: swapped.length } : attempt;
+  };
+
+  // Up to 3 internal attempts to clear the checks, each with plain guidance from the last
+  // failure. A song that passes but could be better (see `soft`) earns ONE more try, and
+  // the better of the two ships.
   const variants: Array<"straight" | "hook-first"> = ["straight", "hook-first", "hook-first"];
-  const attempted: Array<{ report: DraftReport } | null> = [];
-  let winner: { draft: string; report: DraftReport } | null = null;
-  let draftsTried = 0;
+  const attempted: Attempt[] = [];
+  let winner: Attempt | null = null;
   for (let i = 0; i < variants.length; i++) {
     stage(i === 0 ? "Writing your song..." : "Not quite — refining the performance...");
-    const guidance = i === 0 ? undefined : guidanceFor((attempted.filter(Boolean) as Array<{ report: DraftReport }>).map((a) => a.report)) || undefined;
-    const attempt = await writeOne(variants[i], guidance);
-    attempted.push(attempt);
-    if (attempt) {
-      draftsTried += 1;
-      if (attempt.report.failCount === 0) { winner = attempt; break; }
+    const guidance = guidanceFor(attempted.map((a) => a.report)) || undefined;
+    const written = await writeOne(variants[i], guidance);
+    if (written) {
+      const attempt = await edit(written);
+      attempted.push(attempt);
+      if (attempt.report.failCount === 0 && (!winner || soft(attempt.report) < soft(winner.report))) winner = attempt;
     }
+    if (winner && (soft(winner.report) === 0 || i >= 1)) break;
   }
+  const draftsTried = attempted.length;
   if (!winner) {
-    const reports = attempted.filter(Boolean) as Array<{ report: DraftReport }>;
-    const reasons = [...new Set(reports.flatMap((a) => a.report.checks.filter((c) => !c.ok && c.severity === "fail").map((c) => c.id)))];
+    const reasons = [...new Set(attempted.flatMap((a) => failing(a.report)))];
     throw new EngineFailure(reasons.length ? reasons : ["the writer declined the request"]);
   }
 
@@ -601,6 +694,8 @@ export async function runEngine(
       brief,
       draftsTried,
       winnerWarnings: winner.report.warnCount,
+      melody: melody.signature,
+      linesSwapped: winner.swapped,
     },
   };
 }

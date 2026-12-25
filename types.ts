@@ -53,6 +53,9 @@ export interface SongInputs {
   purpose?: string;
   audience?: string;
   title?: string;
+  /** what this writer's last songs used, so the next one differs (filled in on send) */
+  recentMelodies?: string[];
+  recentTitles?: string[];
 }
 
 export interface UserProfile {

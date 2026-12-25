@@ -13,17 +13,20 @@ export function sanitizeEmail(value: string): string {
   return sanitizeText(value, 320).toLowerCase().replace(/\s+/g, "");
 }
 
-export function sanitizeUnknown<T>(value: T): T {
+/** Room for a full song or a long story; the 4,000 default is for short form fields. */
+export const LONG_TEXT = 20000;
+
+export function sanitizeUnknown<T>(value: T, maxLength = 4000): T {
   if (typeof value === "string") {
-    return sanitizeText(value) as T;
+    return sanitizeText(value, maxLength) as T;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeUnknown(item)) as T;
+    return value.map((item) => sanitizeUnknown(item, maxLength)) as T;
   }
   if (value && typeof value === "object") {
     const output: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      output[key] = sanitizeUnknown(item);
+      output[key] = sanitizeUnknown(item, maxLength);
     }
     return output as T;
   }

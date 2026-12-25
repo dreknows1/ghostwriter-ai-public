@@ -12,6 +12,7 @@
     "test:webhook": "node ./scripts/test-webhook.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "compare:models": "node --env-file-if-exists=.env.local scripts/compare-models.mjs",
     "check:unused": "tsc --noEmit -p tsconfig.lint.json",
     "build:api": "esbuild server/ai.ts --bundle --platform=node --format=esm --packages=external --outfile=api/ai.js && esbuild server/auth.ts --bundle --platform=node --format=esm --packages=external --outfile=api/auth.js && esbuild server/db.ts --bundle --platform=node --format=esm --packages=external --outfile=api/db.js && esbuild server/oauth-callback.ts --bundle --platform=node --format=esm --packages=external --outfile=api/oauth/callback.js && esbuild server/auth-apple.ts --bundle --platform=node --format=esm --packages=external --outfile=api/auth-apple.js && esbuild server/revenuecat-webhook.ts --bundle --platform=node --format=esm --packages=external --outfile=api/revenuecat-webhook.js",
     "compile:curriculum": "node scripts/compile-curriculum.mjs"

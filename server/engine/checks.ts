@@ -5,22 +5,14 @@
 // that a trim pass may only DELETE lines — never rewrite or add.
 
 import type { CheckResult, DraftReport, MusicalSpec, RoomCard } from "./types";
+import { bannedPhrasesIn, distinctIdeas, findStockLines, fold, foldedWords, storyMatchesLyricLanguage, storyNames } from "./cliche";
 
 // ---------------------------------------------------------------------------
 // Tokenizing
 // ---------------------------------------------------------------------------
 
-/** Lowercase word tokens; apostrophes collapse ("don't" → "dont"). */
-function tokenize(text: string): string[] {
-  const matches = text.toLowerCase().match(/[a-z']+/g);
-  if (!matches) return [];
-  const words: string[] = [];
-  for (const raw of matches) {
-    const word = raw.replace(/'/g, "");
-    if (word.length > 0) words.push(word);
-  }
-  return words;
-}
+/** Lowercase word tokens, accents folded ("corazón" is one word); apostrophes collapse. */
+const tokenize = foldedWords;
 
 function distinctTokens(text: string): Set<string> {
   return new Set(tokenize(text));
@@ -93,7 +85,14 @@ type ParsedDraft = {
 
 const TAG_LINE = /^\s*\[([^\]]+)\]/;
 
-function parseDraft(draft: string): ParsedDraft {
+/**
+ * Tags that start a new part of the song. Every other tag on its own line ([Belted],
+ * [Harmonies], [Build]) says how to perform the part it sits in, so its lines stay there.
+ */
+const SECTION_TAG =
+  /\b(intro\w*|verse|verso|vers|couplet|estrofa|estrofe|strophe|pre|post|chorus|coro|refr\w+|estribillo|hook|bridge|puente|ponte|pont|break|breakdown|drop|interlude|interludio|instrumental|vamp|outro|coda|ending|final|montuno|mambo|preg\S+|jaleo|tag|section|part|parte)\b/;
+
+export function parseDraft(draft: string): ParsedDraft {
   const lines = draft.split(/\r?\n/);
   let title: string | null = null;
   let sunoStart = -1;
@@ -130,7 +129,9 @@ function parseDraft(draft: string): ParsedDraft {
       if (line.length === 0) continue;
       const tag = line.match(TAG_LINE);
       if (tag) {
-        current = { tag: tag[1].trim().toLowerCase(), lines: [] };
+        const name = tag[1].trim().toLowerCase();
+        if (current && !SECTION_TAG.test(name.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) continue;
+        current = { tag: name, lines: [] };
         sections.push(current);
         continue;
       }
@@ -217,7 +218,7 @@ function distinctiveStoryTokens(story: string): string[] {
  * (silent final e dropped first, so "gone" keys on "on" rather than "e").
  * A crude stand-in for "last stressed vowel + following letters".
  */
-function rhymeKey(line: string): string | null {
+export function rhymeKey(line: string): string | null {
   const wordsInLine = tokenize(line);
   if (wordsInLine.length === 0) return null;
   let last = wordsInLine[wordsInLine.length - 1];
@@ -251,6 +252,12 @@ export function runChecks(
      * must be sung); when the engine auto-picked the hook it's advisory (chorus-consistency
      * already guarantees a real repeated chorus) */
     hookLocked?: boolean;
+    /** the lyric language (English default) */
+    language?: string;
+    /** gospel and worship: devotional language is the tradition, not a stock line */
+    sacred?: boolean;
+    /** hold verse and chorus to different line lengths (off for one-tune forms like blues) */
+    expectContrast?: boolean;
   },
 ): DraftReport {
   // NOTE: opts.card is part of the stable call contract. The plan (§2 Step 6)
@@ -307,24 +314,45 @@ export function runChecks(
     });
   }
 
-  // story-fidelity (fail): >=2 distinctive story tokens must reach the lyrics
+  // story-fidelity (fail): the story's own details must reach the lyrics, and a longer
+  // story owes more of them. Skipped when the story and the song are in different
+  // languages: English details cannot be matched word for word against a Spanish lyric.
+  const comparable = storyMatchesLyricLanguage(opts.story, opts.language);
   {
     const storyTokens = distinctiveStoryTokens(opts.story);
     if (storyTokens.length < 2) {
       checks.push({ id: "story-fidelity", severity: "fail", ok: true, detail: "story too short to verify" });
+    } else if (!comparable) {
+      checks.push({ id: "story-fidelity", severity: "fail", ok: true, detail: "story and lyrics are in different languages" });
     } else {
       const lyricStems = new Set(tokenize(body).map((w) => w.slice(0, 5)));
       const matched = storyTokens.filter((t) => lyricStems.has(t.slice(0, 5)));
+      const needed = storyTokens.length >= 24 ? 5 : storyTokens.length >= 16 ? 4 : storyTokens.length >= 10 ? 3 : 2;
       checks.push({
         id: "story-fidelity",
         severity: "fail",
-        ok: matched.length >= 2,
+        ok: matched.length >= needed,
         detail:
-          matched.length >= 2
+          matched.length >= needed
             ? `story tokens in lyrics: ${matched.slice(0, 6).join(", ")}`
-            : `only ${matched.length} of ${storyTokens.length} distinctive story tokens reached the lyrics`,
+            : `only ${matched.length} of ${storyTokens.length} distinctive story tokens reached the lyrics (needs ${needed})`,
       });
     }
+  }
+
+  // story-names (warn, worth a retry): a person or place the user named should be heard.
+  // Names survive translation, so this one runs in every language.
+  {
+    const names = storyNames(opts.story);
+    const sung = new Set(tokenize(body));
+    const heard = names.filter((n) => sung.has(fold(n)) || sung.has(`${fold(n)}s`)); // "Walt's" sings Walt
+    checks.push({
+      id: "story-names",
+      severity: "warn",
+      retry: true,
+      ok: names.length === 0 || heard.length > 0,
+      detail: names.length ? `${heard.length} of ${names.length} names and places from the story are sung` : "no names in the story",
+    });
   }
 
   // hook-placement (fail): >=60% of hook content words appear in a hook-bearing section.
@@ -397,7 +425,9 @@ export function runChecks(
     const offenders: string[] = [];
     for (const section of parsed.sections) {
       if (!section.tag.startsWith("chorus") || section.lines.length < 2) continue;
-      const counts = section.lines.map(estimateSyllables);
+      // Answers in (parentheses) are ad-libs, not part of the lead line's rhythm.
+      const counts = section.lines.map((l) => estimateSyllables(l.replace(/\([^)]*\)/g, " "))).filter((n) => n > 0);
+      if (counts.length < 2) continue;
       const spread = Math.max(...counts) - Math.min(...counts);
       if (spread > 3) offenders.push(`[${section.tag}] syllable spread ${spread} (max 3)`);
     }
@@ -484,8 +514,7 @@ export function runChecks(
   {
     const banned = opts.bannedPhrases || [];
     if (banned.length > 0) {
-      const lower = body.toLowerCase();
-      const hits = banned.filter((p) => lower.includes(p));
+      const hits = bannedPhrasesIn(body, banned, opts.story);
       checks.push({
         id: "banned-phrases",
         severity: "fail",
@@ -493,6 +522,42 @@ export function runChecks(
         detail: hits.length ? `house-style phrases found: ${hits.join("; ")}` : "clean",
       });
     }
+  }
+
+  // stock-ideas: the same clichés in different words ("time slips through my fingers just
+  // like sand"). One or two are worth another try; three different ones is a greeting card.
+  {
+    const hits = findStockLines(parsed.lyricLines, opts.story, { sacred: opts.sacred });
+    const ideas = distinctIdeas(hits);
+    checks.push({
+      id: "stock-ideas",
+      severity: ideas.length >= 3 ? "fail" : "warn",
+      retry: true,
+      ok: ideas.length === 0,
+      detail: ideas.length ? `${ideas.length} stock idea(s): ${hits.slice(0, 5).map((h) => `${h.label} ("${h.line}")`).join("; ")}` : "clean",
+    });
+  }
+
+  // section-contrast (warn, worth a retry): when verse and chorus lines carry the same
+  // number of syllables, the singer has one tune to work with, not two.
+  if (opts.expectContrast) {
+    const syllables = (re: RegExp) =>
+      parsed.sections
+        .filter((s) => re.test(s.tag))
+        .flatMap((s) => s.lines)
+        .map((l) => estimateSyllables(l.replace(/\([^)]*\)/g, " ")))
+        .filter((n) => n > 0);
+    const verse = syllables(/^verse/);
+    const chorus = syllables(/^(chorus|hook|refrain)/);
+    const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const gap = verse.length && chorus.length ? Math.abs(avg(verse) - avg(chorus)) : Infinity;
+    checks.push({
+      id: "section-contrast",
+      severity: "warn",
+      retry: true,
+      ok: gap >= 1.5,
+      detail: Number.isFinite(gap) ? `verse and chorus lines differ by ${gap.toFixed(1)} syllables on average (want 1.5+)` : "no verse/chorus pair to compare",
+    });
   }
 
   // central-image (fail): the brief's ONE ordinary physical image must actually live
@@ -503,7 +568,7 @@ export function runChecks(
     if (image) {
       const keyWords = distinctTokens(image);
       let appearances = 0;
-      const lowerLines = (parsed.lyricLines || []).map((l) => l.toLowerCase());
+      const lowerLines = (parsed.lyricLines || []).map(fold);
       for (const line of lowerLines) {
         for (const w of keyWords) {
           if (w.length > 3 && line.includes(w.slice(0, 5))) {
