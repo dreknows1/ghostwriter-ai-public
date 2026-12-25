@@ -40,7 +40,7 @@ This must pass as a real photograph of a real person, not a film still, an adver
 - The place is a real one with its own colours, which do not match the clothes. Small ordinary things are where they would be, such as a switch, a cable or a scuffed floor. Nothing was brought in to decorate it: no added plants, flowers, fruit, mugs or towels.`.trim();
 
 const REAL_PHOTO = `${REAL_PERSON}
-- It looks like a good phone picture that nobody edited: neutral white balance where white things look white, natural colour, soft contrast, slight noise in the shadows, most of the scene in focus. No golden, amber, brown or sepia cast, no colour grading, no rim light, no haze, no lens flare, no creamy blurred background.`;
+- It looks like a good phone picture that nobody edited: neutral white balance where white things look white, natural colour, soft contrast, slight noise in the shadows. A phone is not sharp everywhere: fine texture in floors, walls, stone and cloth goes soft, bright spots blow out to white, and dark corners drop to black with nothing to see in them. If the light is the phone's flash, the artist is bright and hard-shadowed and the background falls away fast. No golden, amber, brown or sepia cast, no colour grading, no rim light, no haze, no lens flare, no creamy blurred background.`;
 
 /** The choices in the profile's "Preferred Art Style" list. tests/coverArt.test.ts keeps the two in step. */
 const LOOKS: Record<string, Omit<CoverLook, "name">> = {
@@ -130,13 +130,14 @@ Work out how the person singing feels by the END of this song. That attitude is 
 
 Rules:
 - One strong visual idea taken from this song, simple enough to say in a sentence. It can be a real moment from the story or a bold image that stands for it, and a real place and a real person could be photographed doing it, unless the art style they chose is not a realistic one.
-- The place has character: shape, colour, texture or scale that adds to the idea.${artist.look.photo ? " It is somewhere people really go, as it looks on any day, not a set." : ""} It comes from what this song says or feels like. The bio tells you who the artist is and how they carry themselves; never use a place, job or object from the bio as the setting or the outfit unless the lyrics mention it. Clean and looked-after, with no peeling paint or decay as a shortcut to character. Never a plain hallway, blank office, empty bedroom or bare wall with nothing done to it.
-- Style the artist like a stylist who knows them. A complete look with one statement piece, chosen from their vibe, their bio and this song's genre and attitude. ${artist.look.photo ? "Every piece is something this artist would own and really wear out tonight, not a costume or a runway piece. " : ""}Name the cut, fabric and colour of each piece. Take it from how artists in this genre really dress for a cover today, with some edge, not from a clothing catalogue. A plain T-shirt, jacket and trousers is not a look. Name the jewellery, or say none.
+- The place has character: shape, colour, texture or scale that adds to the idea.${artist.look.photo ? " It is somewhere people really go, as it looks on any day, not a set." : ""} It comes from what this song says or feels like, and a listener would see the link at once. The bio tells you who the artist is and how they carry themselves; never use a place, job or object from the bio as the setting or the outfit unless the lyrics mention it. Clean and looked-after, with no peeling paint or decay as a shortcut to character. Never a plain hallway, blank office, empty bedroom or bare wall with nothing done to it.
+- Style the artist like a stylist who knows them. A complete look with one statement piece, chosen from their vibe, their bio and this song's genre and attitude. ${artist.look.photo ? "Every piece is something this artist would own and really wear out tonight, not a costume or a runway piece. " : ""}Name the cut, fabric and colour of each piece. Take it from how young artists in this genre really dress today when they want to be looked at: bold shape, contrast of big and fitted, interesting material, strong shoes or accessories. Never office wear, a blazer with trousers, or a clothing catalogue. A plain T-shirt, jacket and trousers is not a look. Name the jewellery, or say none.
 - Hair and makeup are part of the look${artist.look.photo ? ", done by the artist at home, not by a team" : ""}.
 - The pose shows the attitude through the whole body. Say what the hands are doing and where the eyes go. Straight into the camera is welcome when the song is defiant.
 - ${artist.look.photo ? "The colours are the real colours of the clothes and the place. One piece of clothing may be a strong colour. Never match the outfit to the walls, floor or lettering: that is how adverts look." : "Pick two or three colours that belong together and let them run through the whole picture. Not teal and orange, and not everything black, grey or beige."}
 - Use at most ONE object from the lyrics, and only if it makes the picture stronger. A picture that lists the lyrics looks staged.
 - The artist is alone, or at most with a trace of the other person.
+- Frame it with nerve: come in close, shoot from low or high, cut the figure off, or leave them small in a big space. Do not default to a full-length figure walking or leaning at eye level.
 - Make choices only this song and this artist would lead to. If the plan would suit any other singer, change it.
 - No microphone, recording studio, headphones, instrument or stage unless the lyrics are about one.
 - No clichés such as broken hearts, roses, rain on a window, or a lone figure at sunset, unless the lyrics use them.
@@ -150,7 +151,7 @@ Place: where, and what gives it character
 Look: the full outfit, with cut, fabric and colour, plus shoes or jewellery if they show
 Hair and makeup: how they are worn
 Pose: body, hands and eyes
-Light: ${artist.look.photo ? "what is really there at that place and hour, or the camera's own flash; plain and neutral, never golden or tinted" : "one main light, where it comes from, its direction, and how hard or soft"}
+Light: ${artist.look.photo ? "what is really there at that place and hour, or the camera's own flash; plain and neutral, never golden or tinted. At night the phone's own flash is often the strongest choice" : "one main light, where it comes from, its direction, and how hard or soft"}
 Colours: ${artist.look.photo ? "the real colour of the clothes, and the different real colour of the place" : "the two or three colours"}
 Framing: how close, from what angle, and where the artist sits in the frame
 Lettering: the typeface character, size, colour and position of the title, chosen for this song's sound and attitude. Wide, thin, serif, italic, lowercase, tightly packed or huge and cropped close are all open; narrow cream block capitals are the lazy answer
@@ -175,10 +176,10 @@ export function coverImagePrompt(song: CoverSong, scene: string, artist: CoverAr
   return [
     `${look.photo ? "A real photograph" : "A picture"}, used as the cover of the song "${song.title}". Aspect ratio ${ratio}.`,
     `THE PLAN\n${scene ? "Follow every line of it.\n" : ""}${plan}`,
-    `THE ARTIST\n${about(artist)}`,
+    `THE ARTIST\nVibe: ${artist.vibe || "(not given)"}\nBio: ${artist.bio || "(not given)"}`,
     artist.hasPhoto ? [PHOTO_GUIDANCE, look.photo ? REAL_SKIN : ""].filter(Boolean).join("\n") : "",
     `HOW IT LOOKS\n${look.direction}`,
-    `Put the title "${song.title}" on it once, spelled exactly, designed like the lettering on a released record: ${scene ? "follow the Lettering line above" : "confident in size and placed with intent"}, easy to read, clear of the face. A clean professional typeface, never typewriter, distressed, glowing or 3D letters. No other words, no logo, no watermark. The name, vibe, bio and plan above are for guidance and are never printed.`,
+    `Put the title "${song.title}" on it once, spelled exactly, designed like the lettering on a released record: ${scene ? "follow the Lettering line above" : "confident in size and placed with intent"}, easy to read, clear of the face. A clean professional typeface, never typewriter, distressed, glowing or 3D letters. These are the only words in the picture: no artist name, no second line, no logo, no watermark. The vibe, bio and plan above are for guidance and are never printed.`,
     "Keep it tasteful and suitable for a public album cover.",
   ].filter(Boolean).join("\n\n");
 }

@@ -164,6 +164,8 @@ describe("covers follow the artist's profile", () => {
       expect(seen).toContain(ARTIST.bio);
       expect(seen).toContain(ARTIST.preferredVibe);
     }
+    // Given the name, the image model printed it on the cover.
+    expect(imagePrompt()).not.toContain(ARTIST.displayName);
     expect(h.writerSaw[0]).toContain("Digital Oil Painting");
     expect(imagePrompt()).toContain("knife strokes");
     expect(imagePrompt()).not.toContain("real photograph");
