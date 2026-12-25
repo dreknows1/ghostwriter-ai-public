@@ -22441,21 +22441,23 @@ async function runEngine(curriculum, inputs, generate, stage = () => {
 
 // server/coverArt.ts
 var text = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
-var REAL_PHOTO = `
-This must pass as a real photograph someone took, not a film still, an advert or a rendering.
-- A friend with a small 35mm camera caught it: eye level, natural perspective, framing slightly off, the artist between poses and not performing for the camera.
-- Light only from what is really there, such as a window, a ceiling bulb or an overcast sky. Let some of the picture be plain, flat or dark.
-- Skin as it is: pores, uneven tone, fine lines, small marks, a little shine, stray hairs. No retouching, smoothing or glow.
-- Clothes that have been worn and creased. A lived-in place with ordinary things left where they fell, none of them arranged for the camera.
-- True, slightly muted colour and light film grain.
-- Leave out orange-and-blue colour grading, rim light, glowing backlight, haze, wet shining streets, lens flare and perfect symmetry.
+var REAL_PERSON = `
+This must pass as a real photograph of a real person, not a film still, an advert or a rendering.
+- Someone who knows the artist took it without setting anything up: eye level, framing slightly off, the artist busy with what they are doing and not aware of the camera. No pose, no smirk, no gaze into the distance. The feeling shows in the whole body, the way it does when nobody is watching.
+- Light only from what is really there, such as daylight or a ceiling lamp. Some of the picture is plain or a little too dark or bright.
+- Skin as it is: visible pores, uneven tone, small marks, a few stray hairs. No retouching and no exaggerated texture.
+- Makeup, jewellery and hair are what this person would have at this moment, not what they wore for a photo shoot.
+- Ordinary clean clothes of today that fit normally, with natural folds. No holes, stains or distressing.
+- An ordinary, looked-after place of today with few things in view. No antique props, chipped paint, floral crockery, trailing plants or other set dressing.
 `.trim();
+var REAL_PHOTO = `${REAL_PERSON}
+- It looks like a good phone picture that nobody edited: neutral white balance where white things look white, natural colour, soft contrast, slight noise in the shadows. No brown, amber or sepia cast, no colour grading, no rim light, no haze, no lens flare.`;
 var LOOKS = {
   "Cinematic Realism": { photo: true, direction: REAL_PHOTO },
   "Vintage Film Photography": {
     photo: true,
-    direction: `${REAL_PHOTO}
-- It is an old print from the 1970s: faded dyes, a gentle warm cast, soft focus at the edges, visible grain, a direct flash if it is indoors.`
+    direction: `${REAL_PERSON}
+- It was shot on colour negative film with a cheap compact camera: visible grain, slightly soft focus, a little green in the shadows, and direct flash if it is indoors. The picture fills the frame, with no paper border, scratches or torn edges.`
   },
   "Cyberpunk / Neon": {
     photo: false,
@@ -22535,7 +22537,7 @@ Rules:
 - The place comes from the lyrics. Clothes and setting must also suit this artist's vibe and bio.
 - Use ONE object from the lyrics, held, worn or close by. Do not collect several: a picture that lists the lyrics looks staged.
 - The artist is alone, or at most with a trace of the other person. Nobody acts out a scene.
-- One simple action that takes no effort to understand. The face is calm or caught mid-thought, never dramatic.
+- One simple action that takes no effort to understand, with the artist's attention on it. Do not describe a facial expression.
 - No microphone, recording studio, headphones, instrument or stage unless the lyrics are about one.
 - No clich\xE9s such as broken hearts, roses, rain on a window, or a lone figure at sunset, unless the lyrics use them.
 - Keep it suitable for a public album cover, whatever the lyrics say: suggest sex, violence or drugs, never show them.
@@ -22545,13 +22547,14 @@ Rules:
 Reply with only this, under 90 words, in plain words with no camera or film terms:
 Moment: where, what time of day, and what the artist is doing
 Object: the one object from the song
-Wearing: the clothes
+Wearing: the garments and their colours only, never faded, washed-out, vintage or worn
 Light: where it really comes from
+Feeling: two or three words for how this moment feels to the artist, true to the song
 `.trim();
 }
 var PHOTO_GUIDANCE = `
 The attached picture is the artist. The person on the cover must be recognisably the same person: same face shape, features, complexion, hair, age and build.
-Use it only for who they are. Take the pose, clothes, expression, light and place from the moment above.
+Use it only for who they are. Take the pose, clothes, makeup, jewellery, expression, light and place from the moment above, never from the picture.
 `.trim();
 var REAL_SKIN = "If the attached picture is retouched, filtered or computer-made, keep the likeness but show that person as a real camera would, with real skin.";
 function coverImagePrompt(song, scene, artist, ratio) {
@@ -22568,7 +22571,7 @@ ${about(artist)}`,
     artist.hasPhoto ? [PHOTO_GUIDANCE, look.photo ? REAL_SKIN : ""].filter(Boolean).join("\n") : "",
     `HOW IT LOOKS
 ${look.direction}`,
-    `Put the title "${song.title}" on it once, small and plain, in a simple typeface near an edge, like type printed over the picture. No other words, no logo, no watermark. The name, vibe and bio above are for guidance and are never printed.`,
+    `Put the title "${song.title}" on it once, small, in a plain modern sans-serif near an edge, every letter the same size and weight. Never a typewriter, script or decorative typeface. No other words, no logo, no watermark. The name, vibe and bio above are for guidance and are never printed.`,
     "Keep it tasteful and suitable for a public album cover."
   ].filter(Boolean).join("\n\n");
 }
