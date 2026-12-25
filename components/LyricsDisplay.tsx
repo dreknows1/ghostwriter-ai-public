@@ -10,7 +10,7 @@ import { SocialPack, SongInputs } from '../types';
 import { editSong, newMusic } from '../services/geminiService';
 import { toast, promptDialog } from './Feedback';
 import { hasEnoughCredits, COSTS } from '../services/creditService';
-import { openInSuno, openInUdio, copyText } from '../lib/nativeBridge';
+import { openInSuno, openInUdio, copyText, isShareCancelled } from '../lib/nativeBridge';
 import { Rudy } from './Rudy';
 import { isNative } from '../lib/platform';
 import { hapticLight } from '../lib/haptics';
@@ -204,6 +204,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
         const written = await Filesystem.writeFile({ path: filename, data: base64, directory: Directory.Cache });
         await Share.share({ title: parsed.title, url: written.uri, dialogTitle: 'Save artwork' });
       } catch (e: any) {
+        if (isShareCancelled(e)) return;
         toast(`Couldn't save artwork: ${e?.message || 'please try again.'}`, 'error');
       }
       return;

@@ -1,6 +1,8 @@
 PODS:
   - Capacitor (8.5.3):
     - CapacitorCordova
+  - CapacitorAppLauncher (8.0.2):
+    - Capacitor
   - CapacitorBrowser (8.0.4):
     - Capacitor
   - CapacitorClipboard (8.0.1):
@@ -29,6 +31,7 @@ PODS:
 
 DEPENDENCIES:
   - "Capacitor (from `../../node_modules/.pnpm/@capacitor+ios@8.5.3_@capacitor+core@8.5.3/node_modules/@capacitor/ios`)"
+  - "CapacitorAppLauncher (from `../../node_modules/.pnpm/@capacitor+app-launcher@8.0.2_@capacitor+core@8.5.3/node_modules/@capacitor/app-launcher`)"
   - "CapacitorBrowser (from `../../node_modules/.pnpm/@capacitor+browser@8.0.4_@capacitor+core@8.5.3/node_modules/@capacitor/browser`)"
   - "CapacitorClipboard (from `../../node_modules/.pnpm/@capacitor+clipboard@8.0.1_@capacitor+core@8.5.3/node_modules/@capacitor/clipboard`)"
   - "CapacitorCommunityAppleSignIn (from `../../node_modules/.pnpm/@capacitor-community+apple-sign-in@7.1.0_@capacitor+core@8.5.3/node_modules/@capacitor-community/apple-sign-in`)"
@@ -49,6 +52,8 @@ SPEC REPOS:
 EXTERNAL SOURCES:
   Capacitor:
     :path: "../../node_modules/.pnpm/@capacitor+ios@8.5.3_@capacitor+core@8.5.3/node_modules/@capacitor/ios"
+  CapacitorAppLauncher:
+    :path: "../../node_modules/.pnpm/@capacitor+app-launcher@8.0.2_@capacitor+core@8.5.3/node_modules/@capacitor/app-launcher"
   CapacitorBrowser:
     :path: "../../node_modules/.pnpm/@capacitor+browser@8.0.4_@capacitor+core@8.5.3/node_modules/@capacitor/browser"
   CapacitorClipboard:
@@ -72,6 +77,7 @@ EXTERNAL SOURCES:
 
 SPEC CHECKSUMS:
   Capacitor: 2f67eaeb8ed79909cd35b5e7439a5c2a9ca58e0f
+  CapacitorAppLauncher: b2b11b9e76c7645d65edb91bd3054acb8d8553c3
   CapacitorBrowser: 752e0208aa07c7aa63d1f7cde895a3e9519b2656
   CapacitorClipboard: c75fdaa6e622111119f35e7914ecfc67b05efecb
   CapacitorCommunityAppleSignIn: 271cb2860576fd2961508bbfa7a82117d93eadca
@@ -86,6 +92,6 @@ SPEC CHECKSUMS:
   RevenueCat: 72d1e14966339bf38c41d9b2841ef64c8fd79646
   RevenuecatPurchasesCapacitor: 691a18ebcfed0100a041e4cba91ba9ae8787b1a7
 
-PODFILE CHECKSUM: bd3e7c8d07aa483c3a5dc53bffa45f1a339017cb
+PODFILE CHECKSUM: 3d0a73e53d62b5accca8f449c9b8b505796d419d
 
 COCOAPODS: 1.16.2

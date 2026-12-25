@@ -1744,12 +1744,14 @@ export const App: React.FC = () => {
   if (view === AppView.PRICING) {
       return (
         <>
-          <PricingView
-            email={session.user.email}
-            onClose={() => setView(AppView.LANDING)}
-            onPurchaseComplete={(newBalance) => setCredits(newBalance)}
-            onOpenTerms={() => { setTermsReturnView(AppView.PRICING); setView(AppView.TERMS); }}
-          />
+          <div className="min-h-screen" style={{ background: '#F7F3EA' }}>
+            <PricingView
+              email={session.user.email}
+              onClose={() => setView(AppView.LANDING)}
+              onPurchaseComplete={(newBalance) => setCredits(newBalance)}
+              onOpenTerms={() => { setTermsReturnView(AppView.PRICING); setView(AppView.TERMS); }}
+            />
+          </div>
           {/* Help widget intentionally omitted on the paywall — it overlapped Restore/Terms (M6). */}
         </>
       );
@@ -1758,15 +1760,17 @@ export const App: React.FC = () => {
   if (view === AppView.PROFILE) {
       return (
         <>
-          <ProfileView email={session.user.email} initialTab={profileInitialTab} onLoadSong={(s) => {
-            setInputs({ ...DEFAULT_INPUTS, genre: 'Loaded Song' }); 
-            setGeneratedSong(`Title: ${s.title || 'Untitled'}\n\n### SUNO Prompt\n${s.suno_prompt || ''}\n\n### Lyrics\n${s.lyrics || ''}`);
+          <div className="min-h-screen" style={{ background: '#F7F3EA' }}>
+            <ProfileView email={session.user.email} initialTab={profileInitialTab} onLoadSong={(s) => {
+              setInputs({ ...DEFAULT_INPUTS, genre: 'Loaded Song' }); 
+              setGeneratedSong(`Title: ${s.title || 'Untitled'}\n\n### SUNO Prompt\n${s.suno_prompt || ''}\n\n### Lyrics\n${s.lyrics || ''}`);
       
-            setAlbumArt(s.album_art || null);
-            setLoadedSongId(s.id);
-            setView(AppView.STUDIO);
-            setStep(AppStep.SONG_DISPLAYED);
-          }} onBack={() => setView(AppView.LANDING)} onSignOut={() => signOut().then(() => { setSession(null); setView(AppView.AUTH); setHeaderAvatarUrl(null); })} onProfileUpdate={(updated) => setHeaderAvatarUrl(updated?.avatar_url || null)} onBuyCredits={() => setView(AppView.PRICING)} onCreateNew={() => { setView(AppView.STUDIO); setStep(AppStep.FAST_TRACK); setInputs(DEFAULT_INPUTS); }} />
+              setAlbumArt(s.album_art || null);
+              setLoadedSongId(s.id);
+              setView(AppView.STUDIO);
+              setStep(AppStep.SONG_DISPLAYED);
+            }} onBack={() => setView(AppView.LANDING)} onSignOut={() => signOut().then(() => { setSession(null); setView(AppView.AUTH); setHeaderAvatarUrl(null); })} onProfileUpdate={(updated) => setHeaderAvatarUrl(updated?.avatar_url || null)} onBuyCredits={() => setView(AppView.PRICING)} onCreateNew={() => { setView(AppView.STUDIO); setStep(AppStep.FAST_TRACK); setInputs(DEFAULT_INPUTS); }} />
+          </div>
           <AskAndreWidget email={session?.user?.email || ''} />
         </>
       );

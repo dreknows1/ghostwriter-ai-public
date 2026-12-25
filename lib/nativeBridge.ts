@@ -18,6 +18,7 @@
  * Suno" deep-link handoff from the result screen.
  */
 import * as RCMod from '@revenuecat/purchases-capacitor';
+import { AppLauncher } from '@capacitor/app-launcher';
 import { Browser } from '@capacitor/browser';
 import { Clipboard } from '@capacitor/clipboard';
 import { isNative } from './platform';
@@ -49,6 +50,11 @@ const SUNO_APP_SCHEME = 'suno://create';
 const SUNO_WEB_URL = 'https://suno.com/create';
 const UDIO_WEB_URL = 'https://www.udio.com/create';
 
+/** True when the user just closed the iOS share sheet: not a failure. */
+export function isShareCancelled(e: any): boolean {
+  return /cancel/i.test(String(e?.message ?? ''));
+}
+
 /**
  * "Open in Suno" — the result screen's hero action. Copies `text` to the
  * clipboard first (so it's one paste away regardless of whether the deep link
@@ -64,10 +70,9 @@ const UDIO_WEB_URL = 'https://www.udio.com/create';
 export async function openInSuno(text: string): Promise<void> {
   await copyText(text);
   if (isNative()) {
-    // Best-effort deep link into the Suno app; the OS silently no-ops if it
-    // isn't installed, so we still want the web fallback under it.
-    window.location.href = SUNO_APP_SCHEME;
-    await Browser.open({ url: SUNO_WEB_URL });
+    // iOS reports whether the Suno app opened; only fall back when it did not.
+    const { completed } = await AppLauncher.openUrl({ url: SUNO_APP_SCHEME });
+    if (!completed) await Browser.open({ url: SUNO_WEB_URL });
     return;
   }
   window.open(SUNO_WEB_URL, '_blank', 'noopener,noreferrer');
