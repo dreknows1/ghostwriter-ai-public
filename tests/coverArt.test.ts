@@ -176,17 +176,25 @@ describe("covers follow the artist's profile", () => {
     expect(imagePrompt()).not.toMatch(/ultra.?detailed|photorealistic|high dynamic range|hdr|cinematic|masterpiece|8k/i);
   });
 
-  it("a real photo is still a styled shoot, not a snapshot", async () => {
+  it("a real photo gets its style from the plan and never from the camera", async () => {
     withProfile({ ...ARTIST, preferredArtStyle: "Cinematic Realism" });
     await makeCover(SONG);
     expect(h.writerSaw[0]).toMatch(/Look: the full outfit/);
     expect(h.writerSaw[0]).toMatch(/Pose: body, hands and eyes/);
     expect(h.writerSaw[0]).toMatch(/never use a place, job or object from the bio/);
-    expect(imagePrompt()).toContain("styled shoot");
+    expect(h.writerSaw[0]).toContain("Never match the outfit to the walls");
+    expect(imagePrompt()).toContain("phone picture that nobody edited");
+    expect(imagePrompt()).toContain("The camera adds none");
     expect(imagePrompt()).toContain("follow the Lettering line");
-    for (const seen of [h.writerSaw[0], imagePrompt()]) {
-      expect(seen).not.toMatch(/phone picture|ordinary moment|ordinary clean clothes|without setting anything up|No pose/i);
-    }
+    expect(imagePrompt()).not.toMatch(/styled shoot|medium.?format|sought-after|planned palette|No pose/i);
+  });
+
+  it("a drawn style still gets a planned palette and no photo rules", async () => {
+    withProfile({ ...ARTIST, preferredArtStyle: "Anime / Manga" });
+    await makeCover(SONG);
+    expect(h.writerSaw[0]).toContain("two or three colours that belong together");
+    expect(h.writerSaw[0]).not.toContain("Never match the outfit");
+    expect(imagePrompt()).not.toContain("phone picture");
   });
 
   it("an artist who chose nothing gets a real photo", async () => {
