@@ -19,6 +19,7 @@ vi.mock("openai", () => ({
       if (!h.openaiUp) throw new Error("model down");
       return { choices: [{ message: { content: SONG } }] };
     } } };
+    images = { generate: async () => ({ data: [{ b64_json: "aGk=" }] }) };
   },
 }));
 vi.mock("@google/genai", () => ({
@@ -63,7 +64,7 @@ describe("community members never need their own Gemini key", () => {
     const res = await ai("generateAlbumArt", { songTitle: "Kitchen" });
     expect(res.statusCode).toBe(200);
     expect(res.body.imageDataUrl).toContain("aGk=");
-    expect(new Set(h.geminiKeys)).toEqual(new Set(["app-key"]));
+    expect(h.geminiKeys).toEqual([]);
   });
 
   it("writes a song, and still can when OpenAI is down", async () => {

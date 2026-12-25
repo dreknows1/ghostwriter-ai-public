@@ -21893,6 +21893,55 @@ async function askOpenAI(client, model, job, messages) {
 async function streamOpenAI(client, model, job, messages) {
   return withSafetyNet(model, job, messages, (body) => client.chat.completions.create({ ...body, stream: true }));
 }
+var IMAGE_MODEL = "gpt-image-2.6-sunburst";
+var COVER_SIZE = { "9:16": "864x1536", "1:1": "1024x1024", "16:9": "1536x864" };
+var PHOTO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+var DRAW_LIMIT_MS = 15e4;
+var RETRY_WINDOW_MS = 4e4;
+async function drawCover(client, prompt, ratio, photo) {
+  const request = {
+    model: (process.env.OPENAI_IMAGE_MODEL || "").trim() || IMAGE_MODEL,
+    prompt,
+    size: COVER_SIZE[ratio],
+    quality: "high",
+    output_format: "jpeg",
+    output_compression: 80
+  };
+  const options = { timeout: DRAW_LIMIT_MS, maxRetries: 0 };
+  const draw = () => {
+    if (!photo) return client.images.generate(request, options);
+    const image = new File([photo], `person.${photo.type.split("/")[1]}`, { type: photo.type });
+    return client.images.edit({ ...request, image }, options);
+  };
+  const started = Date.now();
+  let result;
+  try {
+    result = await draw().catch((error) => {
+      const worthRetrying = error?.status === 429 || error?.status >= 500;
+      if (!worthRetrying || Date.now() - started > RETRY_WINDOW_MS) throw error;
+      return draw();
+    });
+  } catch (error) {
+    throw coverError(error);
+  }
+  const b64 = result?.data?.[0]?.b64_json;
+  if (!b64) throw coverError(new Error("OpenAI returned no image"));
+  return `data:image/jpeg;base64,${b64}`;
+}
+var canUsePhoto = (photo) => Boolean(photo && PHOTO_TYPES.includes(photo.type));
+function coverError(error) {
+  const blocked = error?.code === "moderation_blocked";
+  return Object.assign(
+    new Error(
+      blocked ? "The image safety check blocked this cover. Try again, or pick a different art style." : "We couldn't make your cover just now. Please try again in a minute."
+    ),
+    {
+      status: blocked ? 422 : 503,
+      code: blocked ? "cover_blocked" : "artwork_provider_unavailable",
+      details: `${error?.status || ""} ${error?.code || ""} ${error?.message || ""}`.trim()
+    }
+  );
+}
 
 // server/engine/pipeline.ts
 var ENGINE_VERSION = "v3.3-story-melody";
@@ -22448,6 +22497,13 @@ The title is the only text allowed. No watermark, no logo, no lyrics, no other w
 ${stylePrompt}
 `.trim();
 }
+var PHOTO_GUIDANCE = `
+The attached photo shows the main person in the scene.
+- Keep them recognisable: same face, complexion, hair, eyes, build and distinctive features.
+- Use the photo only for who they are. Take the pose, clothing, expression and place from the scene, not from the photo.
+- If the photo shows only a face, don't invent conflicting body traits.
+- Keep styling tasteful and non-suggestive for mainstream album artwork.
+`.trim();
 
 // lib/cors.ts
 var CORS_ALLOWLIST = [
@@ -22581,12 +22637,6 @@ function getGeminiApiKey() {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("Missing GEMINI_API_KEY in environment");
   return key;
-}
-function getGeminiImageModel() {
-  return process.env.GEMINI_IMAGE_MODEL || "gemini-3-pro-image";
-}
-function getGeminiVisionModel() {
-  return process.env.GEMINI_VISION_MODEL || "gemini-3.5-flash-lite";
 }
 function getAnthropicApiKey() {
   const key = process.env.ANTHROPIC_API_KEY;
@@ -22898,117 +22948,12 @@ async function getAvatarBlob(avatarUrl, email) {
   }
   return getAvatarBlobByEmail(email);
 }
-async function geminiGenerateImage(prompt, aspectRatio = "9:16", referenceImage) {
-  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
-  const promptWithAspect = `${prompt}
-Target aspect ratio: ${aspectRatio}.`;
-  const contents = [{ text: promptWithAspect }];
-  if (referenceImage) {
-    const arrayBuffer = await referenceImage.arrayBuffer();
-    contents.push({
-      inlineData: {
-        mimeType: referenceImage.type || "image/png",
-        data: Buffer.from(arrayBuffer).toString("base64")
-      }
-    });
-  }
-  const maxAttempts = Math.max(1, Number(process.env.GEMINI_IMAGE_RETRY_ATTEMPTS || 3));
-  const baseBackoffMs = Math.max(200, Number(process.env.GEMINI_IMAGE_RETRY_BASE_MS || 700));
-  let lastError = null;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      const response = await ai.models.generateContent({
-        model: getGeminiImageModel(),
-        contents,
-        config: {
-          responseModalities: ["TEXT", "IMAGE"]
-        }
-      });
-      const parts = Array.isArray(response?.parts) ? response.parts : Array.isArray(response?.candidates?.[0]?.content?.parts) ? response.candidates[0].content.parts : [];
-      const imagePart = parts.find((part) => part?.inlineData?.data);
-      const b64 = imagePart?.inlineData?.data;
-      if (!b64 || typeof b64 !== "string") {
-        throw Object.assign(new Error("Gemini image generation returned no base64 payload"), {
-          status: 502,
-          code: "gemini_no_image_payload"
-        });
-      }
-      return `data:image/png;base64,${b64}`;
-    } catch (error) {
-      lastError = error;
-      const text2 = `${error?.message || ""} ${error?.details || ""}`.toLowerCase();
-      const transient = text2.includes("deadline expired") || text2.includes("deadline exceeded") || text2.includes("unavailable") || text2.includes("503");
-      if (!transient || attempt >= maxAttempts) break;
-      const waitMs = baseBackoffMs * attempt;
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-    }
-  }
-  const errorText = `${lastError?.message || ""} ${lastError?.details || ""}`.toLowerCase();
-  const isTransientFailure = errorText.includes("deadline expired") || errorText.includes("deadline exceeded") || errorText.includes("unavailable") || errorText.includes("503");
-  if (isTransientFailure) {
-    throw Object.assign(
-      new Error("Artwork generation service is temporarily unavailable. Please retry in a few seconds."),
-      {
-        status: 503,
-        code: "artwork_provider_unavailable"
-      }
-    );
-  }
-  throw lastError || Object.assign(new Error("Artwork generation failed."), { status: 500, code: "artwork_failed" });
-}
-async function describeAvatarForPrompt(referenceImage) {
-  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
-  const arrayBuffer = await referenceImage.arrayBuffer();
-  const base64 = Buffer.from(arrayBuffer).toString("base64");
-  const response = await ai.models.generateContent({
-    model: getGeminiVisionModel(),
-    contents: [
-      {
-        text: `
-Analyze this avatar image and output a compact identity profile for image generation.
-Use only visible attributes. If unclear, write "not visible" rather than guessing.
-Return ONLY this exact bullet template:
-- Face shape:
-- Skin complexion and undertone:
-- Body type/build (if visible):
-- Apparent age range:
-- Gender presentation:
-- Hair style/color:
-- Eyes:
-- Distinctive facial features:
-- Typical framing in source image (headshot/half/full body):
-- Identity preservation notes:
-        `.trim()
-      },
-      {
-        inlineData: {
-          mimeType: referenceImage.type || "image/png",
-          data: base64
-        }
-      }
-    ]
-  });
-  const text2 = typeof response?.text === "string" ? response.text : Array.isArray(response?.candidates?.[0]?.content?.parts) ? response.candidates[0].content.parts.map((part) => typeof part?.text === "string" ? part.text : "").join("\n").trim() : "";
-  if (!text2) {
-    return [
-      "- Face shape: preserve from avatar",
-      "- Skin complexion and undertone: preserve from avatar",
-      "- Body type/build (if visible): preserve from avatar",
-      "- Apparent age range: preserve from avatar",
-      "- Gender presentation: preserve from avatar",
-      "- Hair style/color: preserve from avatar",
-      "- Eyes: preserve from avatar",
-      "- Distinctive facial features: preserve from avatar",
-      "- Typical framing in source image (headshot/half/full body): preserve framing intent",
-      "- Identity preservation notes: keep same person identity across all outputs"
-    ].join("\n");
-  }
-  return text2;
-}
+var SCENE_LIMIT_MS = 4e4;
 async function planCoverScene(song) {
   if (!hasStory(song)) return "";
   try {
-    return (await openAIResponses(coverScenePrompt(song))).trim().slice(0, 1500);
+    const client = new OpenAI({ apiKey: getOpenAIApiKey(), timeout: SCENE_LIMIT_MS, maxRetries: 0 });
+    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song) }])).slice(0, 1500);
   } catch (error) {
     console.error("Cover scene step failed, using the lyrics directly:", error?.message);
     return "";
@@ -23021,24 +22966,14 @@ async function generateAlbumArt(payload) {
   const song = readCoverSong(payload);
   const [scene, avatar] = await Promise.all([
     planCoverScene(song),
-    getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || "")).then(
-      async (blob) => blob ? { blob, profile: await describeAvatarForPrompt(blob) } : null
-    )
+    getAvatarBlob(avatarUrl, sanitizeEmail(payload?.email || ""))
   ]);
-  const prompt = coverImagePrompt(song, scene, style, ratio, getStylePrompt(style));
-  if (!avatar) return { imageDataUrl: await geminiGenerateImage(prompt, ratio) };
-  const avatarGuidedPrompt = `${prompt}
-Avatar identity profile (strictly preserve):
-${avatar.profile}
+  const photo = canUsePhoto(avatar) ? avatar : null;
+  if (avatar && !photo) console.error("Cover drawn without the profile picture, unsupported type:", avatar.type);
+  const prompt = coverImagePrompt(song, scene, style, ratio, getStylePrompt(style)) + (photo ? `
 
-Primary subject guidance:
-- The main person in the scene is the person in the attached photo.
-- Preserve facial structure, complexion/undertone, and any visible body build characteristics.
-- Match hair, eye details, and distinctive features from avatar profile.
-- Use the photo only for who they are. Take the pose, clothing, expression and place from the scene, not from the photo.
-- If source avatar is portrait-only, avoid inventing conflicting body traits.
-- Keep styling tasteful and non-suggestive for mainstream album artwork.`;
-  return { imageDataUrl: await geminiGenerateImage(avatarGuidedPrompt, ratio, avatar.blob) };
+${PHOTO_GUIDANCE}` : "");
+  return { imageDataUrl: await drawCover(new OpenAI({ apiKey: getOpenAIApiKey() }), prompt, ratio, photo) };
 }
 async function generateSocialPack(payload) {
   const { songTitle, lyrics } = payload || {};

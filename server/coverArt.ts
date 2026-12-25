@@ -73,3 +73,12 @@ The title is the only text allowed. No watermark, no logo, no lyrics, no other w
 ${stylePrompt}
 `.trim();
 }
+
+/** Added when the writer has a profile picture. */
+export const PHOTO_GUIDANCE = `
+The attached photo shows the main person in the scene.
+- Keep them recognisable: same face, complexion, hair, eyes, build and distinctive features.
+- Use the photo only for who they are. Take the pose, clothing, expression and place from the scene, not from the photo.
+- If the photo shows only a face, don't invent conflicting body traits.
+- Keep styling tasteful and non-suggestive for mainstream album artwork.
+`.trim();

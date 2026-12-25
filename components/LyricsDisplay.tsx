@@ -162,7 +162,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = ({
     if (!albumArt) return;
     const link = document.createElement('a');
     link.href = albumArt;
-    link.download = `${parsed.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_art.png`;
+    link.download = `${parsed.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_art.${albumArt.startsWith('data:image/jpeg') ? 'jpg' : 'png'}`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

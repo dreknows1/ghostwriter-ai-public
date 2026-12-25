@@ -3,7 +3,7 @@ import { mintSessionToken } from "../lib/authToken";
 import { createFakeConvex, makeRes } from "./helpers/fakeConvex";
 
 const SECRET = "test-secret-please-ignore-0123456789abcdef";
-const h = vi.hoisted(() => ({ convex: null as any, writerUp: true, writerSaw: [] as string[], imageCalls: [] as any[] }));
+const h = vi.hoisted(() => ({ convex: null as any, writerUp: true, writerSaw: [] as string[], imageCalls: [] as any[], imageErrors: [] as any[], geminiCalls: 0 }));
 
 vi.mock("convex/browser", () => ({
   ConvexHttpClient: class {
@@ -20,18 +20,18 @@ vi.mock("openai", () => ({
       h.writerSaw.push(messages.map((m: any) => m.content).join("\n"));
       return { choices: [{ message: { content: SCENE } }] };
     } } };
+    private draw = async (kind: string, body: any) => {
+      h.imageCalls.push({ kind, ...body });
+      const error = h.imageErrors.shift();
+      if (error) throw error;
+      return { data: [{ b64_json: "aGk=" }] };
+    };
+    images = { generate: (b: any) => this.draw("generate", b), edit: (b: any) => this.draw("edit", b) };
   },
 }));
 vi.mock("@google/genai", () => ({
   GoogleGenAI: class {
-    models = { generateContent: async (req: any) => {
-      if (req.config?.responseModalities?.includes("IMAGE")) {
-        h.imageCalls.push(req);
-        return { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "aGk=" } }] } }] };
-      }
-      if (JSON.stringify(req.contents).includes("Analyze this avatar")) return { text: "- Hair style/color: silver curls" };
-      throw new Error("model down");
-    } };
+    models = { generateContent: async () => { h.geminiCalls += 1; throw new Error("model down"); } };
   },
 }));
 
@@ -50,13 +50,13 @@ const makeCover = async (payload: any) => {
   await aiHandler({ method: "POST", headers, body: { action: "generateAlbumArt", payload } } as any, res);
   return res;
 };
-const imagePrompt = () => h.imageCalls[0].contents[0].text as string;
+const imagePrompt = () => h.imageCalls[0].prompt as string;
 
 beforeEach(() => {
   h.convex = createFakeConvex();
   h.convex.addUser(EMAIL, { credits: 25 });
   h.writerUp = true;
-  h.writerSaw.length = h.imageCalls.length = 0;
+  h.writerSaw.length = h.imageCalls.length = h.imageErrors.length = h.geminiCalls = 0;
   Object.assign(process.env, {
     AUTH_TOKEN_SECRET: SECRET, CONVEX_URL: "https://example.convex.cloud", CONVEX_ADMIN_KEY: "admin-key",
     OPENAI_API_KEY: "test", GEMINI_API_KEY: "app-key",
@@ -69,7 +69,9 @@ describe("covers come from the song", () => {
   it("a writer reads the lyrics and the image model draws the moment it picks", async () => {
     const res = await makeCover(SONG);
     expect(res.statusCode).toBe(200);
-    expect(res.body.imageDataUrl).toContain("aGk=");
+    expect(res.body.imageDataUrl).toBe("data:image/jpeg;base64,aGk=");
+    expect(h.imageCalls[0]).toMatchObject({ kind: "generate", model: "gpt-image-2.6-sunburst", size: "864x1536", output_format: "jpeg" });
+    expect(h.geminiCalls).toBe(0);
     expect(h.writerSaw).toHaveLength(1);
     expect(h.writerSaw[0]).toContain("Your keys are on the counter");
     expect(h.writerSaw[0]).toContain("a woman tired of apologies");
@@ -82,9 +84,11 @@ describe("covers come from the song", () => {
   it("puts the person from the profile picture into that moment", async () => {
     await makeCover({ ...SONG, avatarUrl: "data:image/png;base64,aGk=" });
     expect(imagePrompt()).toContain(SCENE);
-    expect(imagePrompt()).toContain("silver curls");
     expect(imagePrompt()).toContain("pose, clothing, expression and place from the scene");
-    expect(h.imageCalls[0].contents[1].inlineData.data).toBe("aGk=");
+    expect(h.imageCalls[0].kind).toBe("edit");
+    expect(h.imageCalls[0].image.type).toBe("image/png");
+    expect(await h.imageCalls[0].image.text()).toBe("hi");
+    expect(h.geminiCalls).toBe(0);
   });
 
   it("still draws from the lyrics when the writer is down", async () => {
@@ -98,6 +102,36 @@ describe("covers come from the song", () => {
     expect(res.statusCode).toBe(200);
     expect(h.writerSaw).toHaveLength(0);
     expect(imagePrompt()).toContain("warm soul");
+  });
+
+  it("draws the shape that was asked for", async () => {
+    await makeCover({ ...SONG, aspectRatio: "16:9" });
+    await makeCover({ ...SONG, aspectRatio: "1:1" });
+    expect(h.imageCalls.map((c) => c.size)).toEqual(["1536x864", "1024x1024"]);
+  });
+
+  it("tries once more after a hiccup", async () => {
+    h.imageErrors.push(Object.assign(new Error("busy"), { status: 503 }));
+    expect((await makeCover(SONG)).statusCode).toBe(200);
+    expect(h.imageCalls).toHaveLength(2);
+  });
+
+  it("returns the credits and hides the technical reason when a cover fails", async () => {
+    h.imageErrors.push(Object.assign(new Error("Incorrect API key sk-123"), { status: 401 }));
+    const res = await makeCover({ ...SONG, generationKey: "cover-key-00000001" });
+    expect(res.statusCode).toBe(503);
+    expect(res.body.error).not.toMatch(/key|sk-|openai/i);
+    expect(h.imageCalls).toHaveLength(1);
+    expect(h.convex.profile(EMAIL).credits).toBe(25);
+  });
+
+  it("says so plainly when the safety check blocks a cover", async () => {
+    h.imageErrors.push(Object.assign(new Error("rejected"), { status: 400, code: "moderation_blocked" }));
+    const res = await makeCover({ ...SONG, generationKey: "cover-key-00000002" });
+    expect(res.statusCode).toBe(422);
+    expect(res.body.error).toContain("safety check");
+    expect(h.imageCalls).toHaveLength(1);
+    expect(h.convex.profile(EMAIL).credits).toBe(25);
   });
 
   it("the app sends the lyrics and creative direction", async () => {
