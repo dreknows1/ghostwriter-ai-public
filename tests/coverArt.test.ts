@@ -117,6 +117,7 @@ describe("covers come from the song", () => {
     await makeCover({ ...SONG, aspectRatio: "16:9" });
     await makeCover({ ...SONG, aspectRatio: "1:1" });
     expect(h.imageCalls.map((c) => c.size)).toEqual(["1536x864", "1024x1024"]);
+    expect(h.writerSaw[0]).toContain("Shape of the cover: 16:9");
   });
 
   it("tries once more after a hiccup", async () => {
@@ -163,6 +164,8 @@ describe("covers follow the artist's profile", () => {
       expect(seen).toContain(ARTIST.bio);
       expect(seen).toContain(ARTIST.preferredVibe);
     }
+    // Given the name, the image model printed it on the cover.
+    expect(imagePrompt()).not.toContain(ARTIST.displayName);
     expect(h.writerSaw[0]).toContain("Digital Oil Painting");
     expect(imagePrompt()).toContain("knife strokes");
     expect(imagePrompt()).not.toContain("real photograph");
@@ -173,6 +176,27 @@ describe("covers follow the artist's profile", () => {
     await makeCover(SONG);
     expect(imagePrompt()).toContain("pass as a real photograph");
     expect(imagePrompt()).not.toMatch(/ultra.?detailed|photorealistic|high dynamic range|hdr|cinematic|masterpiece|8k/i);
+  });
+
+  it("a real photo gets its style from the plan and never from the camera", async () => {
+    withProfile({ ...ARTIST, preferredArtStyle: "Cinematic Realism" });
+    await makeCover(SONG);
+    expect(h.writerSaw[0]).toMatch(/Look: the full outfit/);
+    expect(h.writerSaw[0]).toMatch(/Pose: body, hands and eyes/);
+    expect(h.writerSaw[0]).toMatch(/never use a place, job or object from the bio/);
+    expect(h.writerSaw[0]).toContain("Never match the outfit to the walls");
+    expect(imagePrompt()).toContain("phone picture that nobody edited");
+    expect(imagePrompt()).toContain("The camera adds none");
+    expect(imagePrompt()).toContain("follow the Lettering line");
+    expect(imagePrompt()).not.toMatch(/styled shoot|medium.?format|sought-after|planned palette|No pose/i);
+  });
+
+  it("a drawn style still gets a planned palette and no photo rules", async () => {
+    withProfile({ ...ARTIST, preferredArtStyle: "Anime / Manga" });
+    await makeCover(SONG);
+    expect(h.writerSaw[0]).toContain("two or three colours that belong together");
+    expect(h.writerSaw[0]).not.toContain("Never match the outfit");
+    expect(imagePrompt()).not.toContain("phone picture");
   });
 
   it("an artist who chose nothing gets a real photo", async () => {

@@ -436,11 +436,11 @@ async function getProfilePhoto(profile: any): Promise<Blob | null> {
 const SCENE_LIMIT_MS = 40_000;
 
 /** The moment the cover should show. Empty on any failure, so a cover is still made. */
-async function planCoverScene(song: CoverSong, artist: CoverArtist): Promise<string> {
+async function planCoverScene(song: CoverSong, artist: CoverArtist, ratio: CoverRatio): Promise<string> {
   if (!hasStory(song)) return "";
   try {
     const client = new OpenAI({ apiKey: getOpenAIApiKey(), timeout: SCENE_LIMIT_MS, maxRetries: 0 });
-    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song, artist) }])).slice(0, 1_500);
+    return (await askOpenAI(client, writerModel(), "plan", [{ role: "user", content: coverScenePrompt(song, artist, ratio) }])).slice(0, 2_500);
   } catch (error: any) {
     console.error("Cover scene step failed, using the lyrics directly:", error?.message);
     return "";
@@ -454,7 +454,7 @@ async function generateAlbumArt(payload: any) {
   const profile = await getArtistProfile(sanitizeEmail(payload?.email || ""));
   const photo = await getProfilePhoto(profile);
   const artist = readCoverArtist(profile, Boolean(photo));
-  const scene = await planCoverScene(song, artist);
+  const scene = await planCoverScene(song, artist, ratio);
   const prompt = coverImagePrompt(song, scene, artist, ratio);
   return { imageDataUrl: await drawCover(new OpenAI({ apiKey: getOpenAIApiKey() }), prompt, ratio, photo) };
 }
